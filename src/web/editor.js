@@ -300,16 +300,31 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     errorBox.hidden = false;
   }
   function clearError() { errorBox.hidden = true; errorBox.textContent = ''; }
-  function changed() {
+  function changed(uncertain = false) {
     cancelWork();
     waveController?.abort();
+    waveGeneration++;
+    clearTimeout(waveTimer);
     closeSession(session);
     session = null;
+    ticket = null;
+    joined = null;
+    previewInfo = null;
+    listened = false;
+    approveButton.disabled = true;
+    approvedVersion = false;
+    restoreAction.disabled = true;
     mode = 'changed';
     clearError();
-    messageScreen('This download changed', 'Your draft still belongs to the previous download. No cut was applied.',
-      'Listen to the new recording and set the cut again.',
-      button('Back to episodes', leave), button('Review new audio', reopen, 'editor-primary'));
+    if (uncertain) {
+      messageScreen('Check the current selection', 'The request failed or its response was lost. Your private feed may have changed.',
+        'Reload the current episode and review it before making another change.',
+        button('Back to episodes', leave), button('Review current selection', reopen, 'editor-primary'));
+    } else {
+      messageScreen('This download changed', 'Your draft still belongs to the previous download.',
+        'Listen to the current recording and review the cut again.',
+        button('Back to episodes', leave), button('Review new audio', reopen, 'editor-primary'));
+    }
   }
   async function reopen() {
     if (busy) return;
@@ -803,11 +818,9 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
       messageScreen('Cut applied', `Your private feed now plays the edited episode (${timestamp(duration - selection.end_ms + selection.start_ms, 1)}).`,
         'If your player already downloaded this episode, refresh the feed and download it again.',
         approvedVersion ? button('Restore original…', confirmRestore) : element('span'), button('Done', leave, 'editor-primary'));
-    } catch (error) {
-      if (identity === operation) {
-        showError(error);
-        if (mode === 'preview') approveButton.disabled = false;
-      }
+    } catch {
+      // A failed response cannot prove that the single-use mutation did not commit.
+      if (isAlive() && identity === operation) changed(true);
     } finally {
       if (identity === operation) busy = false;
       approveButton.textContent = 'Approve locally';
@@ -860,8 +873,9 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
       session = null;
       mode = 'restored';
       messageScreen('Original restored', 'Your private feed now plays the full episode.', 'Refresh the feed in your player to download it again.', element('span'), button('Done', leave, 'editor-primary'));
-    } catch (error) { showError(error); }
-    finally {
+    } catch {
+      if (isAlive()) changed(true);
+    } finally {
       busy = false;
       setCommitting(false);
       for (const control of controls) control.disabled = false;

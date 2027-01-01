@@ -71,6 +71,7 @@ async function test(name, run, options = {}) {
       if (state[`${name}Delay`]) await delay(state[`${name}Delay`]);
       if (name === 'cover') { await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'No artwork.' }) }); return; }
       if (state.fail?.[name]) { await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: state.fail[name] }) }); return; }
+      if (state.lostBefore === name) { await route.abort('failed'); return; }
       let result = {};
       if (name === 'open') result = { session: 'session', duration_ms: state.duration, clock: state.clock || 'decoded', edited: state.edited, cut: state.cut };
       if (name === 'wave') {
@@ -83,10 +84,15 @@ async function test(name, run, options = {}) {
         await route.fulfill({ contentType: 'audio/wav', body: wav(name === 'join' ? (state.joinMs || 6000) : payload.end_ms - payload.start_ms) });
         return;
       }
-      if (name === 'preview') result = { ticket: 'ticket', before_ms: state.beforeMs ?? 3000, after_ms: state.afterMs ?? 3000, peaks: Array.from({ length: 512 }, (_, i) => .03 + Math.abs(Math.sin(i * .31)) * .5) };
-      if (name === 'approve') { state.version = 'v2'; state.edited = true; }
-      if (name === 'restore') { assert.equal(payload.version, state.version); state.edited = false; state.version = 'v3'; }
+      if (name === 'preview') {
+        state.previewCut = { start_ms: payload.start_ms, end_ms: payload.end_ms };
+        result = { ticket: 'ticket', before_ms: state.beforeMs ?? 3000, after_ms: state.afterMs ?? 3000, peaks: Array.from({ length: 512 }, (_, i) => .03 + Math.abs(Math.sin(i * .31)) * .5) };
+      }
+      if (name === 'approve') { state.version = 'v2'; state.edited = true; state.cut = state.previewCut; }
+      if (name === 'restore') { assert.equal(payload.version, state.version); state.edited = false; state.version = 'v3'; state.cut = null; }
       if (name === 'library') result = { feeds: [{ id: 'feed', title: 'The Field Notebook', episodes: [{ id: 'episode', version: state.version, title: 'A Map of Small Things', edited: state.edited }] }], allow_mp3_reencode: true };
+      if (state.lostAfter === name) { await route.abort('failed'); return; }
+      if (state.invalidAfter === name) { await route.fulfill({ contentType: 'application/json', body: '{' }); return; }
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify(result) });
     } catch (error) { if (!/closed|intercepted|Invalid Interception/.test(error.message)) errors.push(error.message); }
   });
@@ -206,6 +212,74 @@ try {
     await page.getByRole('heading', { name: 'Original restored', exact: true }).waitFor();
     assert.equal(calls.find(call => call.name === 'restore').version, 'v2');
   }, { approveDelay: 200 });
+  for (const response of ['lostAfter', 'invalidAfter', 'lostBefore']) {
+    await test(`unconfirmed approval retires its ticket and reloads current selection (${response})`, async ({ page, calls, state }) => {
+      await mount(page); await startCut(page);
+      await page.getByRole('button', { name: 'Preview cut', exact: true }).click();
+      await page.getByRole('button', { name: 'Replay preview', exact: true }).click();
+      const approve = page.getByRole('button', { name: 'Approve locally', exact: true });
+      await page.waitForFunction(() => !document.querySelector('.editor-footer .editor-primary').disabled);
+      await approve.evaluate(node => { window.staleAction = node; });
+      await approve.click();
+      await page.getByRole('heading', { name: 'Check the current selection', exact: true }).waitFor();
+      assert.equal(state.edited, response !== 'lostBefore');
+      assert.equal(state.version, response === 'lostBefore' ? 'v1' : 'v2');
+      const copy = await page.locator('main').textContent();
+      assert.doesNotMatch(copy, /No cut was applied|Cut applied|now plays the edited/i);
+      assert.match(copy, /private feed may have changed/);
+      assert.equal(await approve.count(), 0);
+      assert.equal(await page.locator('.editor-menu button').isDisabled(), true);
+      assert.equal(await page.evaluate(() => window.drafts.has('v1')), true);
+      await page.evaluate(() => window.staleAction.dispatchEvent(new MouseEvent('click')));
+      assert.equal(calls.filter(call => call.name === 'approve').length, 1);
+      assert.ok(calls.some(call => call.name === 'close'));
+      assert.equal(calls.filter(call => call.name === 'library').length, 0);
+
+      // Another tab's edit is not evidence that this particular cut succeeded.
+      state.version = 'current-version';
+      state.edited = true;
+      state.cut = { start_ms: 18000, end_ms: 23000 };
+      state.fail = { library: 'Could not load the library.' };
+      const reload = page.getByRole('button', { name: 'Review current selection', exact: true });
+      await reload.click();
+      await page.getByRole('alert').waitFor();
+      assert.equal(await reload.isEnabled(), true);
+      assert.equal(calls.filter(call => call.name === 'open').length, 1);
+      assert.doesNotMatch(await page.locator('main').textContent(), /No cut was applied|Cut applied/i);
+      delete state.fail.library;
+      await reload.click();
+      await page.getByRole('slider', { name: 'Cut start', exact: true }).waitFor();
+      assert.equal(calls.filter(call => call.name === 'open').at(-1).version, 'current-version');
+      assert.equal(await page.getByRole('slider', { name: 'Cut start', exact: true }).getAttribute('aria-valuenow'), '18000');
+      assert.equal(calls.filter(call => call.name === 'approve').length, 1);
+      assert.equal(await page.getByRole('heading', { name: 'Cut applied', exact: true }).count(), 0);
+    }, { [response]: 'approve', joinMs: 60, beforeMs: 30, afterMs: 30 });
+  }
+  for (const response of ['lostAfter', 'invalidAfter', 'lostBefore']) {
+    await test(`unconfirmed restore retires its version and reloads current selection (${response})`, async ({ page, calls, state }) => {
+      await page.evaluate(() => window.mount({ edited: true }));
+      await page.getByRole('heading', { name: 'This episode has multiple cuts', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Restore original…', exact: true }).last().click();
+      const restore = page.getByRole('button', { name: 'Restore original', exact: true });
+      await restore.evaluate(node => { window.staleAction = node; });
+      await restore.click();
+      await page.getByRole('heading', { name: 'Check the current selection', exact: true }).waitFor();
+      assert.equal(state.edited, response === 'lostBefore');
+      assert.equal(state.version, response === 'lostBefore' ? 'v1' : 'v3');
+      assert.doesNotMatch(await page.locator('main').textContent(), /No cut was applied|Original restored|now plays the full/i);
+      assert.equal(await restore.count(), 0);
+      assert.equal(await page.locator('.editor-menu button').isDisabled(), true);
+      await page.evaluate(() => window.staleAction.dispatchEvent(new MouseEvent('click')));
+      assert.equal(calls.filter(call => call.name === 'restore').length, 1);
+      assert.ok(calls.some(call => call.name === 'close'));
+      await page.getByRole('button', { name: 'Review current selection', exact: true }).click();
+      if (state.edited) await page.getByRole('heading', { name: 'This episode has multiple cuts', exact: true }).waitFor();
+      else await page.getByRole('button', { name: 'Start cut', exact: true }).waitFor();
+      assert.equal(calls.filter(call => call.name === 'open').at(-1).version, state.version);
+      assert.equal(calls.filter(call => call.name === 'restore').length, 1);
+      assert.equal(await page.getByRole('heading', { name: 'Original restored', exact: true }).count(), 0);
+    }, { [response]: 'restore', edited: true });
+  }
   await test('phone layout has visible boundary timestamps and no horizontal overflow', async ({ page }) => {
     await page.evaluate(() => { window.drafts.set('v1', { start_ms: 4334200, end_ms: 4382600 }); window.mount(); });
     await page.getByRole('button', { name: 'Preview cut', exact: true }).waitFor();

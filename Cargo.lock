@@ -706,7 +706,7 @@ checksum = "b6aa7f1a21ff270100763253ce249fb77ec7838eb9cf1607f9ce5c900478484e"
 [[package]]
 name = "soundskip"
 version = "0.0.0"
-source = "git+https://github.com/soundskip/sdk.git?rev=02cb2cd259458910f30ecbbd4ad55eead43167a7#02cb2cd259458910f30ecbbd4ad55eead43167a7"
+source = "git+https://github.com/soundskip/sdk.git?rev=6ba5bbbc936be1a8533a9b4839a6603db480dcbf#6ba5bbbc936be1a8533a9b4839a6603db480dcbf"
 dependencies = [
  "clap",
  "hound",

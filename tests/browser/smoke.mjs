@@ -180,6 +180,21 @@ async function smoke(name, viewport, mobile) {
     await page.getByRole('button', { name: 'Save service', exact: true }).click();
     await visible(page.getByRole('heading', { name: 'Settings', exact: true }));
     assert.equal((await fixture.readConfig()).community_server, 'https://127.0.0.1');
+    const service = page.getByRole('button', { name: /^Community service/ });
+    await service.click();
+    await page.getByLabel('Invitation token file').setInputFiles({
+      name: 'invitation.txt', mimeType: 'text/plain', buffer: Buffer.from('synthetic-invitation\n'),
+    });
+    await visible(page.getByText('Invitation loaded for', { exact: false }));
+    await page.getByRole('textbox', { name: 'Service URL' }).fill('https://127.0.0.1:443');
+    await page.getByRole('button', { name: 'Save service', exact: true }).click();
+    await service.click();
+    await visible(page.getByText('Invitation applies only to', { exact: false }));
+    await page.getByRole('textbox', { name: 'Service URL' }).fill('https://127.0.0.1');
+    await page.getByRole('button', { name: 'Save service', exact: true }).click();
+    await service.click();
+    await visible(page.getByText('Invitation applies only to', { exact: false }));
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.getByRole('button', { name: 'Back to library', exact: true }).click();
     if (mobile) await selectFeed('Synthetic workshop');
     await page.getByRole('button', { name: 'All episodes', exact: true }).click();

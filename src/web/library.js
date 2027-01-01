@@ -352,6 +352,7 @@ export function mount(root) {
   }
 
   function episodeState(episode) {
+    if (episode.edited && drafts.has(episode.version)) return ['Cut applied · Draft', 'draft', 'lib-draft'];
     if (episode.edited) return ['Cut applied', 'check', 'lib-edited'];
     if (drafts.has(episode.version)) return ['Draft cut', 'draft', 'lib-draft'];
     return ['Original', null, ''];
@@ -361,7 +362,7 @@ export function mount(root) {
     list.replaceChildren();
     const item = feed();
     const episodes = item.episodes.filter(episode => {
-      if (filter === 'drafts' && (episode.edited || !drafts.has(episode.version))) return false;
+      if (filter === 'drafts' && !drafts.has(episode.version)) return false;
       if (filter === 'edited' && !episode.edited) return false;
       return episode.title.toLocaleLowerCase().includes(episodeQuery.toLocaleLowerCase());
     });
@@ -414,7 +415,7 @@ export function mount(root) {
       }, 'lib-tab');
       tab.setAttribute('aria-pressed', String(filter === key));
       if (key !== 'all') {
-        const count = feed().episodes.filter(episode => key === 'edited' ? episode.edited : !episode.edited && drafts.has(episode.version)).length;
+        const count = feed().episodes.filter(episode => key === 'edited' ? episode.edited : drafts.has(episode.version)).length;
         tab.append(el('span', 'lib-count', String(count)));
       }
       tabs.append(tab);

@@ -410,7 +410,6 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
   const precisionLabel = element('label');
   const precisionInput = element('input');
   precisionInput.type = 'text';
-  precisionInput.inputMode = 'decimal';
   precisionInput.autocomplete = 'off';
   precisionInput.spellcheck = false;
   const precisionName = element('span');
@@ -556,11 +555,12 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     const x = xAt(value);
     const offscreen = x < 0 || x > plotWidth;
     const label = svg('g', { role: 'button', tabindex: 0, class: 'editor-boundary-label', 'data-focus': `label-${boundary}`, 'aria-label': `${start ? 'Start' : 'End'} timestamp ${timestamp(value, 3)}${offscreen ? ', outside visible window. Show boundary' : ', edit timestamp'}` });
-    const labelX = offscreen ? (x < 0 ? 16 : plotWidth - 16) : clamp(x + (start ? 24 : -24), 16, plotWidth - 16);
+    const rightward = offscreen ? x < 0 : start ? x < plotWidth - 120 : x < 120;
+    const labelX = offscreen ? (rightward ? 16 : plotWidth - 16) : x + (rightward ? 24 : -24);
     const labelY = start ? 21 : 43;
-    const text = svg('text', { x: labelX, y: labelY, 'text-anchor': offscreen ? (x < 0 ? 'start' : 'end') : (start ? 'start' : 'end') });
+    const text = svg('text', { x: labelX, y: labelY, 'text-anchor': rightward ? 'start' : 'end' });
     text.textContent = offscreen ? `${x < 0 ? '‹ ' : ''}${start ? 'Starts' : 'Ends'} at ${timestamp(value, 1)}${x > plotWidth ? ' ›' : ''}` : timestamp(value, 1);
-    const hit = svg('rect', { x: clamp(labelX - (x < 0 || (!offscreen && start) ? 0 : 170), 0, Math.max(0, plotWidth - 170)), y: labelY - 21, width: 170, height: 25, fill: 'transparent' });
+    const hit = svg('rect', { x: clamp(labelX - (rightward ? 0 : 170), 0, Math.max(0, plotWidth - 170)), y: labelY - 21, width: 170, height: 25, fill: 'transparent' });
     label.append(hit, text);
     const activate = () => {
       if (offscreen) setView(value - viewSize / 2);
@@ -749,7 +749,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     }
     axis.children[0].textContent = '0:00';
     axis.children[1].textContent = '';
-    axis.children[2].textContent = timestamp(previewInfo.before_ms);
+    axis.children[2].textContent = timestamp(total / 2);
     axis.children[3].textContent = '';
     axis.children[4].textContent = timestamp(total);
     drawPlayhead(0);
@@ -761,6 +761,9 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     approveButton.disabled = !listened;
     listenHint.textContent = listened ? 'Preview complete. You can approve this cut locally.' : 'Play the full join preview to enable approval.';
     listenHint.hidden = false;
+    previewHint.textContent = previewInfo.before_ms === 3000 && previewInfo.after_ms === 3000
+      ? '3 seconds on each side'
+      : `${timestamp(previewInfo.before_ms, 1)} before · ${timestamp(previewInfo.after_ms, 1)} after`;
     previewToolbar.replaceChildren(playButton, previewReplay, previewHint);
     footer.replaceChildren(question, button('Edit cut', () => { if (!busy) renderEditor(); }, 'editor-edit-cut'), approveButton);
     body.replaceChildren(previewTitle, previewToolbar, waveArea, listenHint, footer);
@@ -775,7 +778,8 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     const line = boundaryLayer.querySelector('line');
     line?.setAttribute('x1', x);
     line?.setAttribute('x2', x);
-    boundaryLayer.querySelectorAll('text').forEach((label, i) => label.setAttribute('x', x + (i ? 16 : -16)));
+    const center = clamp(x, 116, plotWidth - 116);
+    boundaryLayer.querySelectorAll('text').forEach((label, i) => label.setAttribute('x', center + (i ? 16 : -16)));
     drawPlayhead(player.running ? player.current() : 0);
   }
   function playJoin() {

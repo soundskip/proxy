@@ -122,6 +122,22 @@ async function screenshot(page, name) {
   await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT_DIR}/${name}.png`, fullPage: true });
 }
 try {
+  for (const [start, end] of [[14900, 15900], [100, 1100]]) {
+    await test(`phone timestamps stay inside the plot for ${start}-${end}`, async ({ page }) => {
+      await page.evaluate(([start_ms, end_ms]) => {
+        window.drafts.set('v1', { start_ms, end_ms });
+        window.mount();
+      }, [start, end]);
+      await page.getByRole('slider', { name: 'Cut end' }).waitFor();
+      const labels = page.locator('.editor-boundary-label text');
+      assert.equal(await labels.count(), 2);
+      for (const label of await labels.all()) {
+        const box = await label.boundingBox();
+        const wave = await page.locator('.editor-wave').boundingBox();
+        assert.ok(box.x >= wave.x && box.x + box.width <= wave.x + wave.width);
+      }
+    }, { duration: 16000, phone: true });
+  }
   await test('timestamps round and reject invalid boundaries', async ({ page }) => {
     assert.deepEqual(await page.evaluate(() => [window.timestamp(3599999, 1), window.timestamp(3600000, 3), window.parseTimestamp('1:12:14.200'), window.parseTimestamp('72:14.2'), window.parseTimestamp('1:99'), window.parseTimestamp('NaN'), window.parseTimestamp('1:00.1234')]), ['1:00:00.0', '1:00:00.000', 4334200, 4334200, null, null, null]);
   });

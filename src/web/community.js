@@ -37,7 +37,7 @@ export function invitationControl(server) {
   status.setAttribute('role', 'status');
   const showStatus = () => {
     status.textContent = invitation?.server === server
-      ? `Invitation loaded for ${server}. Kept only until this page closes or settings change.`
+      ? `Invitation loaded for ${server}. Kept only until you reload, close this page or change the service.`
       : `Invitation applies only to ${server}. The token stays in memory and is used only when you explicitly send.`;
   };
   showStatus();

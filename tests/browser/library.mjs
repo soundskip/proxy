@@ -195,6 +195,12 @@ test('split library: search, drafts, edited filter and editor contract', async t
   await page.getByRole('button', { name: 'Edited 1' }).click();
   assert.equal(await page.locator('.lib-episode').count(), 1);
   assert.match(await page.locator('.lib-episode').innerText(), /Under the Old Bridge/);
+  await page.locator('.lib-episode').click();
+  await page.getByRole('button', { name: 'Save draft and return' }).click();
+  await ready(page);
+  await page.getByRole('button', { name: 'Drafts 2' }).click();
+  assert.equal(await page.locator('.lib-episode').count(), 2);
+  assert.match(await page.locator('.lib-episode').last().innerText(), /Cut applied · Draft/);
   await page.getByRole('button', { name: 'All episodes' }).click();
   await page.getByRole('button', { name: 'Find an episode', exact: true }).last().click();
   await page.mouse.move(1100, 10);

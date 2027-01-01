@@ -20,7 +20,10 @@ pub(crate) enum ReviewAction {
     },
 }
 
-pub(crate) struct Review(Pending);
+pub(crate) struct Review {
+    server: String,
+    pending: Pending,
+}
 
 impl Review {
     pub(crate) fn prepare(
@@ -64,20 +67,27 @@ impl Review {
         };
         let pending = Pending {
             version: 1,
-            server: server.into(),
+            server: ServerUrl::new(server)
+                .map_err(|_| Error::Document)?
+                .as_str()
+                .into(),
             public_key: key.into(),
             source_digest: original.digest,
             action,
         };
         pending.validate()?;
-        Ok(Self(pending))
+        Ok(Self {
+            // Web trust checks use the exact setting; the SDK requires a canonical URL.
+            server: server.into(),
+            pending,
+        })
     }
 
     pub(crate) fn review(&self) -> Result<serde_json::Value, Error> {
         Ok(serde_json::json!({
-            "server": self.0.server,
-            "body": self.0.body(),
-            "confirmation": self.0.confirmation()?,
+            "server": self.server,
+            "body": self.pending.body(),
+            "confirmation": self.pending.confirmation()?,
         }))
     }
 
@@ -88,18 +98,18 @@ impl Review {
         path: &Path,
         confirmation: &str,
     ) -> Result<(), Error> {
-        self.0.validate()?;
-        if server != self.0.server
-            || key != self.0.public_key
-            || confirmation != self.0.confirmation()?
+        self.pending.validate()?;
+        if server != self.server
+            || key != self.pending.public_key
+            || confirmation != self.pending.confirmation()?
         {
             return Err(Error::Confirmation);
         }
         let original = Original::open(path)?;
-        if original.digest != self.0.source_digest {
+        if original.digest != self.pending.source_digest {
             return Err(Error::Digest);
         }
-        if let Action::Submit { mark, .. } = &self.0.action {
+        if let Action::Submit { mark, .. } = &self.pending.action {
             verify_mark(&original, mark)?;
         }
         Ok(())
@@ -110,7 +120,7 @@ impl Review {
             return Err(Error::Credential);
         }
         Credential::new(
-            ServerUrl::new(&self.0.server).map_err(|_| Error::Credential)?,
+            ServerUrl::new(&self.pending.server).map_err(|_| Error::Credential)?,
             token.trim_end_matches('\n').trim_end_matches('\r'),
         )
         .map_err(|_| Error::Credential)
@@ -121,7 +131,7 @@ impl Review {
         credential: &Credential,
         transport: T,
     ) -> Result<serde_json::Value, Error> {
-        send_with(&self.0, credential, transport)
+        send_with(&self.pending, credential, transport)
     }
 }
 

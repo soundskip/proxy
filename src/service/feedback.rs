@@ -209,7 +209,7 @@ mod tests {
     use super::*;
     use crate::{
         config, fetch,
-        service::{Download, Error},
+        service::{Download, Error, library},
     };
     use soundskip::client::{Request, RequestContext, Response, TransportError};
     use std::{cell::RefCell, io::Write, rc::Rc, sync::Arc};
@@ -296,6 +296,126 @@ mod tests {
         body["invited"] = true.into();
         body["rights_confirmed"] = true.into();
         body
+    }
+
+    fn save_server(engine: &mut Engine, path: &std::path::Path, server: &str) {
+        let settings = serde_json::json!({
+            "max_cache_bytes":engine.config.max_cache_bytes,
+            "max_age_secs":engine.config.max_age_secs,
+            "allow_mp3_reencode":engine.config.allow_mp3_reencode,
+            "community_server":server,
+        });
+        library::change(
+            engine,
+            path,
+            "settings",
+            &serde_json::to_vec(&settings).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(engine.config.community_server.as_deref(), Some(server));
+        assert_eq!(
+            config::load(path).unwrap().community_server.as_deref(),
+            Some(server)
+        );
+        assert_eq!(
+            library::library(engine).unwrap()["community_server"],
+            server
+        );
+    }
+
+    #[test]
+    fn saved_service_prepares_verifies_and_sends_all_actions() {
+        for server in ["https://metadata.invalid", "https://metadata.invalid/"] {
+            let (dir, mut engine, mut selection) = fixture();
+            let path = dir.path().join("private/config.json");
+            config::save(&path, &engine.config).unwrap();
+            save_server(&mut engine, &path, server);
+            selection["server"] = library::library(&engine).unwrap()["community_server"].clone();
+            let mut feedback = Feedback::default();
+            for (action, endpoint) in [
+                (
+                    serde_json::json!({"kind":"submit","start_ms":2000,"end_ms":3000}),
+                    "observations",
+                ),
+                (
+                    serde_json::json!({"kind":"vote","observation":"synthetic","value":"positive"}),
+                    "votes",
+                ),
+                (
+                    serde_json::json!({"kind":"report","observation":"synthetic","reason":"incorrect"}),
+                    "reports",
+                ),
+            ] {
+                let mut request = selection.clone();
+                request["action"] = action;
+                let review = call(&mut feedback, &engine, "prepare", &request).unwrap();
+                assert_eq!(review["server"], server);
+                let mut calls = 0;
+                let receipt = feedback
+                    .call_with(
+                        &engine,
+                        "send",
+                        &serde_json::to_vec(&send(&selection, &review)).unwrap(),
+                        |request: &Request, _: &mut RequestContext<'_>| {
+                            calls += 1;
+                            assert_eq!(
+                                request.url(),
+                                format!("https://metadata.invalid/v1/community/{endpoint}")
+                            );
+                            assert_eq!(
+                                request.authorization(),
+                                Some("Bearer synthetic-invitation")
+                            );
+                            assert_eq!(
+                                serde_json::from_slice::<Value>(request.body()).unwrap(),
+                                review["body"]
+                            );
+                            Ok(Response {
+                                status: 200,
+                                headers: vec![("Content-Type".into(), "application/json".into())],
+                                body: if endpoint == "observations" {
+                                    br#"{"observationId":"synthetic-observation"}"#.to_vec()
+                                } else {
+                                    br#"{"ok":true}"#.to_vec()
+                                },
+                            })
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(calls, 1);
+                assert_eq!(receipt["accepted"], true);
+                assert!(feedback.pending.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn equivalent_service_strings_cannot_override_saved_or_pending_destination() {
+        for (server, alias) in [
+            ("https://metadata.invalid", "https://metadata.invalid/"),
+            ("https://metadata.invalid/", "https://metadata.invalid"),
+        ] {
+            let (dir, mut engine, mut selection) = fixture();
+            let path = dir.path().join("private/config.json");
+            config::save(&path, &engine.config).unwrap();
+            save_server(&mut engine, &path, server);
+            selection["server"] = server.into();
+            let mut feedback = Feedback::default();
+            let mut changed = selection.clone();
+            changed["server"] = alias.into();
+            let mut request = changed.clone();
+            request["action"] =
+                serde_json::json!({"kind":"vote","observation":"synthetic","value":"positive"});
+            assert!(call(&mut feedback, &engine, "prepare", &request).is_err());
+            assert!(call(&mut feedback, &engine, "lookup", &changed).is_err());
+            let review = prepare(&mut feedback, &engine, &selection);
+            assert!(call(&mut feedback, &engine, "send", &send(&changed, &review)).is_err());
+            assert!(feedback.pending.is_none());
+            let review = prepare(&mut feedback, &engine, &selection);
+            save_server(&mut engine, &path, alias);
+            assert!(call(&mut feedback, &engine, "send", &send(&changed, &review)).is_err());
+            assert!(feedback.pending.is_none());
+        }
     }
 
     #[test]

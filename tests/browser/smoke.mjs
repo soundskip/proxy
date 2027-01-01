@@ -124,7 +124,7 @@ async function smoke(name, viewport, mobile) {
     await page.getByRole('button', { name: 'Back to episodes', exact: true }).click();
     await visible(episodeRow());
     assert.match(await episodeRow().innerText(), /Draft/);
-    await page.getByRole('button', { name: 'Drafts', exact: true }).click();
+    await page.getByRole('button', { name: 'Drafts 1', exact: true }).click();
     await visible(episodeRow());
     await episodeRow().click();
     await visible(page.getByRole('button', { name: 'Preview cut', exact: true }));
@@ -159,6 +159,7 @@ async function smoke(name, viewport, mobile) {
     assert.equal(restored.versions[restoredVersion].selected, restored.versions[restoredVersion].original);
     assert.equal(restored.versions[restoredVersion].digest, fixture.digest);
     await page.getByRole('button', { name: 'Done', exact: true }).click();
+    if (mobile) await page.getByRole('button', { name: 'Podcasts', exact: true }).click();
     await visible(page.getByRole('button', { name: 'Settings', exact: true }));
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await visible(page.getByRole('heading', { name: 'Settings', exact: true }));
@@ -180,6 +181,7 @@ async function smoke(name, viewport, mobile) {
     await visible(page.getByRole('heading', { name: 'Settings', exact: true }));
     assert.equal((await fixture.readConfig()).community_server, 'https://127.0.0.1');
     await page.getByRole('button', { name: 'Back to library', exact: true }).click();
+    if (mobile) await selectFeed('Synthetic workshop');
     await page.getByRole('button', { name: 'All episodes', exact: true }).click();
     await visible(episodeRow());
     assert.match(await episodeRow().innerText(), /Original/);

@@ -43,6 +43,14 @@ jobs:
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked --all-features
       - run: cargo build --locked --bin soundskip-proxy
+      - name: Check the local web editor with synthetic audio
+        timeout-minutes: 5
+        run: |
+          npm --prefix tests/browser ci --ignore-scripts
+          PLAYWRIGHT_EXECUTABLE_PATH="$(command -v google-chrome)"
+          export PLAYWRIGHT_EXECUTABLE_PATH
+          test -x "$PLAYWRIGHT_EXECUTABLE_PATH"
+          npm --prefix tests/browser test
       - name: Build and smoke test private Docker service
         timeout-minutes: 15
         run: bash .github/scripts/container-smoke.sh

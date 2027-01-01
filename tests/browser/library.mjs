@@ -2,15 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { chromium } from 'playwright';
 
-const repo = dirname(dirname(fileURLToPath(import.meta.url)));
-const assets = process.env.SOUNDSKIP_WEB_ASSETS || join(repo, 'src/web');
-const playwright = await import(process.env.SOUNDSKIP_PLAYWRIGHT ? pathToFileURL(process.env.SOUNDSKIP_PLAYWRIGHT).href : 'playwright').catch(() => null);
+const assets = fileURLToPath(new URL('../../src/web/', import.meta.url));
 const token = 'a'.repeat(64);
-const skip = playwright ? false : 'Set SOUNDSKIP_PLAYWRIGHT to a local Playwright module.';
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; media-src 'self' blob:; base-uri 'none'; form-action 'none'";
 
 function libraryData() {
@@ -111,13 +108,13 @@ async function app(t, options = {}) {
         response.end(content);
         return;
       }
-      const own = ['library.js', 'library.css'];
+      const own = ['library.js', 'library.css', 'community.js'];
       const common = ['shared.js', 'common.css', 'logo.svg', 'dm.woff2', 'fraunces.woff2'];
       const file = request.url.slice(1);
       if (!own.includes(file) && !common.includes(file)) { response.writeHead(404).end(); return; }
       const type = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.svg') ? 'image/svg+xml' : 'font/woff2';
       response.writeHead(200, { 'Content-Type': type });
-      response.end(await readFile(join(own.includes(file) ? join(repo, 'src/web') : assets, file)));
+      response.end(await readFile(join(assets, file)));
     } catch (error) {
       state.serverError = error;
       response.writeHead(500).end();
@@ -126,7 +123,7 @@ async function app(t, options = {}) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const browser = await playwright.chromium.launch({ headless: true, ...(process.env.SOUNDSKIP_BROWSER ? { executablePath: process.env.SOUNDSKIP_BROWSER } : {}) });
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH });
   const context = await browser.newContext({ viewport: options.viewport || { width: 1120, height: 730 } });
   const page = await context.newPage();
   await page.addInitScript(() => {
@@ -174,7 +171,7 @@ async function screenshot(page, name) {
   await page.screenshot({ path: join(process.env.SOUNDSKIP_SCREENSHOTS, `${name}.png`), fullPage: true });
 }
 
-test('split library: search, drafts, edited filter and editor contract', { skip }, async t => {
+test('split library: search, drafts, edited filter and editor contract', async t => {
   const { page, state } = await app(t);
   await ready(page);
   assert.equal(await page.locator('.lib-logo').getAttribute('src'), '/logo.svg');
@@ -209,7 +206,7 @@ test('split library: search, drafts, edited filter and editor contract', { skip 
   assert.match(await page.locator('.lib-feed-heading h1').innerText(), /Small Hours/);
 });
 
-test('feed management: copy on demand, refresh, rotate confirmation, remove', { skip }, async t => {
+test('feed management: copy on demand, refresh, rotate confirmation, remove', async t => {
   const { page, state } = await app(t);
   await ready(page);
   await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => { throw new Error('denied'); } }, configurable: true }); });
@@ -245,7 +242,7 @@ test('feed management: copy on demand, refresh, rotate confirmation, remove', { 
   assert.match(await page.locator('.lib-feed-heading h1').innerText(), /Small Hours/);
 });
 
-test('settings: storage, MP3 opt-in, service without community requests', { skip }, async t => {
+test('settings: storage, MP3 opt-in, service without community requests', async t => {
   const { page, state } = await app(t);
   await ready(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -276,7 +273,7 @@ test('settings: storage, MP3 opt-in, service without community requests', { skip
   await noOverflow(page);
 });
 
-test('phone: podcast list, episodes, add private feed and narrow forms', { skip }, async t => {
+test('phone: podcast list, episodes, add private feed and narrow forms', async t => {
   const { page, state } = await app(t, { viewport: { width: 390, height: 760 } });
   await ready(page);
   await screenshot(page, 'library-phone');
@@ -336,7 +333,7 @@ test('phone: podcast list, episodes, add private feed and narrow forms', { skip 
   await noOverflow(page);
 });
 
-test('untrusted text, safe errors, stale drafts and empty phone state', { skip }, async t => {
+test('untrusted text, safe errors, stale drafts and empty phone state', async t => {
   const data = libraryData();
   data.feeds[0].title = '<img src=x onerror=alert(1)>';
   data.feeds[0].episodes[0].title = '<script>throw new Error("injected")</script>';
@@ -368,7 +365,7 @@ test('untrusted text, safe errors, stale drafts and empty phone state', { skip }
   await noOverflow(page);
 });
 
-test('loading and failed library keep phone retry usable', { skip }, async t => {
+test('loading and failed library keep phone retry usable', async t => {
   const { page, state, release } = await app(t, { viewport: { width: 320, height: 640 }, delayLibrary: true });
   await page.getByText('Loading your library...', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Settings', exact: true }).isDisabled(), true);
@@ -383,7 +380,7 @@ test('loading and failed library keep phone retry usable', { skip }, async t => 
   await noOverflow(page);
 });
 
-test('initial library error offers a usable narrow-screen retry', { skip }, async t => {
+test('initial library error offers a usable narrow-screen retry', async t => {
   const { page, state } = await app(t, { viewport: { width: 320, height: 640 }, fail: 'library' });
   await ready(page);
   assert.equal(await page.getByRole('alert').isVisible(), true);

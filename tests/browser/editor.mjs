@@ -2,20 +2,15 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 
-// The browser dependency is supplied by the developer, not shipped with the UI.
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const base = new URL('../src/web/', import.meta.url);
-const sharedDirectory = process.env.EDITOR_SHARED_DIR;
-const fromShared = path => readFile(`${sharedDirectory}/${path}`);
+import { chromium } from 'playwright';
+
+const base = new URL('../../src/web/', import.meta.url);
+const asset = path => readFile(new URL(path, base));
 const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM_PATH || undefined,
+  executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH || undefined,
   headless: true,
   args: ['--autoplay-policy=no-user-gesture-required'],
 });
-const common = `*{box-sizing:border-box}body{margin:0;background:#080F18;color:#D1D9DE;font:500 16px 'DM Sans',sans-serif}button,input,select{font:inherit}h1,h2,h3{font-family:Fraunces,serif;font-weight:600}:root{--bg:#080F18;--ink:#D1D9DE;--bright:#ECE9E1;--slate:#B0BFCC;--dim:#9AAFBF;--line:#223241;--rail:#0E1925;--active:#1C3043;--blue:#9AB5CB;--sand:#D2BB99;--panel:#12202E}`;
-const shared = `export async function api(name,payload={},signal){const response=await fetch('/api/'+name,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal});if(!response.ok)throw new Error(await response.text());return response.json()}
-export async function bytes(name,payload,signal){const response=await fetch('/api/'+name,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal});if(!response.ok)throw new Error(await response.text());return response.arrayBuffer()}
-export function cover(){const item=document.createElement('div');item.textContent='F';return item}`;
 const fixture = `import {openEditor,BoundedAudio,timestamp,parseTimestamp} from '/editor.js';
 window.drafts=new Map();window.backCount=0;
 window.mount=(episode={},allowMp3=true)=>openEditor(document.querySelector('main'),{id:'feed',title:'The Field Notebook'},{id:'episode',version:'v1',title:'A Map of Small Things',edited:false,...episode},()=>{window.backCount++;document.querySelector('main').replaceChildren()},window.drafts,allowMp3);
@@ -35,12 +30,12 @@ const server = createServer(async (request, response) => {
     if (request.url === '/') {
       content = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/common.css"><link rel="stylesheet" href="/editor.css"></head><body><main></main><script type="module" src="/fixture.js"></script></body></html>';
       mime = 'text/html';
-    } else if (request.url === '/shared.js') content = sharedDirectory ? await fromShared('shared.js') : shared;
+    } else if (request.url === '/shared.js') content = await asset('shared.js');
     else if (request.url === '/fixture.js') content = fixture;
-    else if (request.url === '/common.css') { content = sharedDirectory ? await fromShared('common.css') : common; mime = 'text/css'; }
-    else if (sharedDirectory && ['/dm.woff2', '/fraunces.woff2'].includes(request.url)) { content = await fromShared(request.url.slice(1)); mime = 'font/woff2'; }
+    else if (request.url === '/common.css') { content = await asset('common.css'); mime = 'text/css'; }
+    else if (['/dm.woff2', '/fraunces.woff2'].includes(request.url)) { content = await asset(request.url.slice(1)); mime = 'font/woff2'; }
     else if (request.url === '/editor.css') { content = await readFile(new URL('editor.css', base)); mime = 'text/css'; }
-    else if (request.url === '/editor.js') content = await readFile(new URL('editor.js', base));
+    else if (request.url === '/editor.js' || request.url === '/community.js') content = await readFile(new URL(request.url.slice(1), base));
     else { response.writeHead(404); response.end(); return; }
     response.writeHead(200, { 'Content-Type': mime, 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; font-src 'self'" });
     response.end(content);
@@ -75,7 +70,7 @@ async function test(name, run, options = {}) {
     try {
       if (state[`${name}Delay`]) await delay(state[`${name}Delay`]);
       if (name === 'cover') { await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'No artwork.' }) }); return; }
-      if (state.fail?.[name]) { await route.fulfill({ status: 409, contentType: 'application/json', body: sharedDirectory ? JSON.stringify({ error: state.fail[name] }) : state.fail[name] }); return; }
+      if (state.fail?.[name]) { await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: state.fail[name] }) }); return; }
       let result = {};
       if (name === 'open') result = { session: 'session', duration_ms: state.duration, clock: state.clock || 'decoded', edited: state.edited, cut: state.cut };
       if (name === 'wave') {

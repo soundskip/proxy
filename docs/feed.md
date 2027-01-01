@@ -4,6 +4,8 @@
 
 Each playable item needs one unambiguous HTTP(S) enclosure. Items without enclosures remain in the XML but do not appear in `Feed::episodes`. Duplicate GUIDs, repeated identity fields, multiple enclosures, invalid lengths, userinfo, fragments, unsupported RSS versions and malformed XML return a sanitized error. The parser rejects DTDs, undefined entities and non-UTF-8 declarations. Limits include 128 nested elements, 128 attributes per element, 10,000 items and 16 KiB per extracted field. Titles and GUIDs accept text, character references and CDATA; nested markup in those extracted fields is unsupported. Atom and RSS 1.0 are unsupported.
 
+Namespace URIs are limited to 1 KiB of UTF-8 XML source bytes, including character references, before normalization or copying into expanded names. This applies to local and inherited bindings, including unused declarations and default namespaces; overlong URIs return `feed::Error::Limit`.
+
 ## Identity
 
 Local episode IDs are lowercase SHA-256 digests scoped to the exact original publisher URL. The exact logical item GUID supplies the stable identity; absent or empty GUIDs use the resolved enclosure URL for local identity only. Reordering items or changing an enclosure URL leaves a GUID-based ID unchanged. Changing the original publisher URL changes local IDs.

@@ -17,6 +17,7 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_DEPTH: usize = 128;
 const MAX_EPISODES: usize = 10_000;
 const MAX_FIELD: usize = 16 * 1024;
+const MAX_NAMESPACE_BYTES: usize = 1024;
 const PODCAST_NS: &str = "https://podcastindex.org/namespace/1.0";
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NS: &str = "http://www.w3.org/2000/xmlns/";
@@ -489,6 +490,14 @@ fn attributes(reader: &NsReader<&[u8]>, tag: &BytesStart<'_>) -> Result<Vec<Attr
             return Err(Error::Limit);
         }
         let attr = attr.map_err(|_| Error::InvalidXml)?;
+        let name = attr.key.as_ref();
+        if !valid_qname(name) {
+            return Err(Error::InvalidXml);
+        }
+        let namespace_declaration = name == "xmlns" || name.starts_with("xmlns:");
+        if namespace_declaration && attr.value.len() > MAX_NAMESPACE_BYTES {
+            return Err(Error::Limit);
+        }
         let value = attr
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|_| Error::InvalidXml)?
@@ -496,11 +505,7 @@ fn attributes(reader: &NsReader<&[u8]>, tag: &BytesStart<'_>) -> Result<Vec<Attr
         if !value.chars().all(xml_char) || attr.value.contains('<') {
             return Err(Error::InvalidXml);
         }
-        let name = attr.key.as_ref();
-        if !valid_qname(name) {
-            return Err(Error::InvalidXml);
-        }
-        if name == "xmlns" || name.starts_with("xmlns:") {
+        if namespace_declaration {
             let prefix = name.strip_prefix("xmlns:");
             if value == XMLNS_NS
                 || (value == XML_NS && prefix != Some("xml"))
@@ -547,6 +552,9 @@ fn validate_declaration(value: &str) -> Result<(), Error> {
 }
 
 fn normalized_namespace(value: &str) -> Result<String, Error> {
+    if value.len() > MAX_NAMESPACE_BYTES {
+        return Err(Error::Limit);
+    }
     // The reader stores namespace bindings escaped, unlike ordinary attribute values.
     quick_xml::events::attributes::Attribute {
         key: quick_xml::name::QName("xmlns"),

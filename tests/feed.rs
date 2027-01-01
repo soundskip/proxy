@@ -140,6 +140,54 @@ fn escaped_namespace_uri_and_xml_line_endings_keep_logical_identity() {
 }
 
 #[test]
+fn namespace_uri_boundary_preserves_local_and_inherited_extensions() {
+    for namespace in [
+        format!("urn:{}", "x".repeat(1019)),
+        format!("urn:{}", "x".repeat(1020)),
+        format!("urn:{}&#120;", "x".repeat(1014)),
+        format!("urn:{}", "é".repeat(510)),
+    ] {
+        for xml in [
+            format!(
+                "<rss version='2.0' xmlns:x='{namespace}'><channel><x:note x:a='1' x:b='2'/></channel></rss>"
+            ),
+            rss(&format!("<x:note x:a='1' x:b='2' xmlns:x='{namespace}'/>")),
+            rss(&format!("<note xmlns='{namespace}'/>")),
+        ] {
+            let feed = parse(&xml, true);
+            assert_eq!(feed.rewrite(&HashMap::new()).unwrap(), xml.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn overlong_namespace_uris_fail_closed_with_sanitized_limit_errors() {
+    let final_url = Url::parse(FINAL).unwrap();
+    for namespace in [
+        format!("urn:secret:{}", "x".repeat(1014)),
+        format!("urn:{}&#120;", "x".repeat(1015)),
+        format!("urn:{}x", "é".repeat(510)),
+    ] {
+        assert_eq!(namespace.len(), 1025);
+        for xml in [
+            format!(
+                "<rss version='2.0' xmlns:x='{namespace}'><channel><note x:a='1' x:b='2'/></channel></rss>"
+            ),
+            rss(&format!("<note x:a='1' x:b='2' xmlns:x='{namespace}'/>")),
+            rss(&format!("<note xmlns:x='{namespace}'/>")),
+            rss(&format!("<note xmlns='{namespace}'/>")),
+        ] {
+            let error = feed::parse(xml.as_bytes(), PUBLISHER, &final_url, true)
+                .err()
+                .expect("accepted overlong namespace URI");
+            assert_eq!(error, feed::Error::Limit);
+            assert_eq!(error.to_string(), "feed exceeds parsing limits");
+            assert!(!format!("{error:?}: {error}").contains("secret"));
+        }
+    }
+}
+
+#[test]
 fn sdk_invalid_or_missing_identity_never_gets_a_public_key() {
     for body in [
         "<item><enclosure url='a.mp3'/></item>".to_owned(),

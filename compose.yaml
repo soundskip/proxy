@@ -1,0 +1,54 @@
+services:
+  proxy:
+    build:
+      context: .
+    image: soundskip-proxy:local
+    user: "65532:65532"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - type: bind
+        source: ${SOUNDSKIP_PRIVATE_DIR:-./private}
+        target: /private
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    cpus: 2.0
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 128
+    restart: unless-stopped
+    stop_grace_period: 15s
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - --fail
+        - --silent
+        - --show-error
+        - --noproxy
+        - "*"
+        - --connect-timeout
+        - "1"
+        - --max-time
+        - "2"
+        - --output
+        - /dev/null
+        - --header
+        - "Host: ${SOUNDSKIP_HEALTH_HOST:-127.0.0.1:8787}"
+        - http://127.0.0.1:8787/healthz
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "2"

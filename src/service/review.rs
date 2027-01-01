@@ -14,6 +14,8 @@ const INVALID: &str = "Invalid review request.";
 const UNAVAILABLE: &str = "Local audio is unavailable or unsupported.";
 const REVIEW: &str = "Preview this exact cut and play the join before approving.";
 const IDLE_LIMIT: Duration = Duration::from_secs(30 * 60);
+const SCRATCH_DIR: &str = "review-scratch";
+const SCRATCH_FORMAT: &str = "soundskip private review scratch 1";
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -115,6 +117,58 @@ fn current(engine: &Engine, request: &Open) -> Result<Version> {
     Ok(record)
 }
 
+fn staging(engine: &Engine) -> Result<tempfile::TempDir> {
+    // Engine holds the cache's exclusive process lock. Serialize cleanup with its
+    // operations as well; the caller has already dropped the sole active session.
+    let _operation = engine.operation.lock().map_err(|_| UNAVAILABLE)?;
+    let root = engine.config.data_dir.join(SCRATCH_DIR);
+    let mut directory = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        directory.mode(0o700);
+    }
+    match directory.create(&root) {
+        Ok(()) => {
+            let mut marker = tempfile::NamedTempFile::new_in(&root).map_err(|_| UNAVAILABLE)?;
+            serde_json::to_writer(&mut marker, SCRATCH_FORMAT).map_err(|_| UNAVAILABLE)?;
+            marker.as_file().sync_all().map_err(|_| UNAVAILABLE)?;
+            marker
+                .persist_noclobber(root.join(".format"))
+                .map_err(|_| UNAVAILABLE)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err(UNAVAILABLE),
+    }
+    config::private_dir(&root).map_err(|_| UNAVAILABLE)?;
+    let format: String =
+        config::read_private_limit(&root.join(".format"), 128).map_err(|_| UNAVAILABLE)?;
+    if format != SCRATCH_FORMAT {
+        return Err(UNAVAILABLE);
+    }
+    for entry in std::fs::read_dir(&root).map_err(|_| UNAVAILABLE)? {
+        let entry = entry.map_err(|_| UNAVAILABLE)?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str().and_then(|name| name.strip_prefix("session-")) else {
+            continue;
+        };
+        // Never sweep the data directory, unknown names, symlinks, or unmarked roots.
+        if name.len() != 32 || !name.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            continue;
+        }
+        config::private_dir(&entry.path()).map_err(|_| UNAVAILABLE)?;
+        std::fs::remove_dir_all(entry.path()).map_err(|_| UNAVAILABLE)?;
+    }
+    let mut stage = tempfile::Builder::new();
+    stage.prefix("session-").rand_bytes(32);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        stage.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    stage.tempdir_in(root).map_err(|_| UNAVAILABLE)
+}
+
 impl Review {
     /// The caller serializes this with refresh/configuration changes, including
     /// Engine replacement, under its exclusive Engine lock.
@@ -131,16 +185,7 @@ impl Review {
                 let request: Open = parse(body)?;
                 self.active = None;
                 current(engine, &request)?;
-                let mut staging = tempfile::Builder::new();
-                staging.prefix("review-");
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    staging.permissions(std::fs::Permissions::from_mode(0o700));
-                }
-                let scratch = staging
-                    .tempdir_in(&engine.config.data_dir)
-                    .map_err(|_| UNAVAILABLE)?;
+                let scratch = staging(engine)?;
                 let wav = scratch.path().join("original.wav");
                 let preview = engine
                     .preview(&request.feed, &request.episode, &wav)
@@ -987,16 +1032,77 @@ mod tests {
         assert!(call(&mut r, &f, "open", f.request.clone()).is_err());
         assert!(r.active.is_none());
         assert!(
-            fs::read_dir(&f.engine.config.data_dir)
+            std::fs::read_dir(f.engine.config.data_dir.join(SCRATCH_DIR))
                 .unwrap()
-                .all(|entry| {
-                    !entry
-                        .unwrap()
-                        .file_name()
-                        .to_string_lossy()
-                        .starts_with("review-")
-                })
+                .all(|entry| entry.unwrap().file_name() == ".format")
         );
+    }
+
+    #[test]
+    fn next_session_reclaims_only_owned_crash_scratch_after_engine_restart() {
+        let f = fixture();
+        let mut r = Review::default();
+        open(&mut r, &f);
+        let orphan = r.active.take().unwrap()._scratch.keep();
+        let root = f.engine.config.data_dir.join(SCRATCH_DIR);
+        let unrelated = root.join("session-not-owned");
+        fs::create_dir(&unrelated).unwrap();
+        fs::write(unrelated.join("keep"), b"unrelated").unwrap();
+        let legacy = f.engine.config.data_dir.join("review-legacy");
+        fs::create_dir(&legacy).unwrap();
+        fs::write(legacy.join("keep"), b"unrelated").unwrap();
+        let Fixture {
+            _dir,
+            engine,
+            fake,
+            request,
+        } = f;
+        let config = engine.config.clone();
+        drop(engine);
+        let f = Fixture {
+            _dir,
+            engine: Engine::open(config, fake.clone()).unwrap(),
+            fake,
+            request,
+        };
+        open(&mut r, &f);
+        assert!(!orphan.exists());
+        assert_eq!(fs::read(unrelated.join("keep")).unwrap(), b"unrelated");
+        assert_eq!(fs::read(legacy.join("keep")).unwrap(), b"unrelated");
+        assert_eq!(
+            r.active.as_ref().unwrap()._scratch.path().parent(),
+            Some(root.as_path())
+        );
+    }
+
+    #[test]
+    fn unmarked_scratch_directory_is_never_cleaned() {
+        let f = fixture();
+        let root = f.engine.config.data_dir.join(SCRATCH_DIR);
+        config::private_dir(&root).unwrap();
+        let candidate = root.join(format!("session-{}", "a".repeat(32)));
+        config::private_dir(&candidate).unwrap();
+        fs::write(candidate.join("keep"), b"unrelated").unwrap();
+        let mut r = Review::default();
+        assert!(call(&mut r, &f, "open", f.request.clone()).is_err());
+        assert_eq!(fs::read(candidate.join("keep")).unwrap(), b"unrelated");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scratch_symlink_is_rejected_without_following_it() {
+        use std::os::unix::fs::symlink;
+        let f = fixture();
+        let mut r = Review::default();
+        let id = open(&mut r, &f);
+        call(&mut r, &f, "close", json!({"session":id})).unwrap();
+        let outside = f.engine.config.data_dir.join("unrelated");
+        config::private_dir(&outside).unwrap();
+        fs::write(outside.join("keep"), b"unrelated").unwrap();
+        let root = f.engine.config.data_dir.join(SCRATCH_DIR);
+        symlink(&outside, root.join(format!("session-{}", "a".repeat(32)))).unwrap();
+        assert!(call(&mut r, &f, "open", f.request.clone()).is_err());
+        assert_eq!(fs::read(outside.join("keep")).unwrap(), b"unrelated");
     }
 
     #[test]

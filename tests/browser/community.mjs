@@ -2,14 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { chromium } from 'playwright';
 
-const repo = dirname(dirname(fileURLToPath(import.meta.url)));
-const playwright = await import(process.env.SOUNDSKIP_PLAYWRIGHT
-  ? pathToFileURL(process.env.SOUNDSKIP_PLAYWRIGHT).href : 'playwright').catch(() => null);
-const skip = playwright ? false : 'Set SOUNDSKIP_PLAYWRIGHT to a local Playwright module.';
+const base = new URL('../../src/web/', import.meta.url);
 const serverName = 'https://markers.example';
 const fixture = `
 import { invitationControl, forgetInvitation, communityReview } from './community.js';
@@ -55,7 +51,7 @@ async function app(t) {
       let source = sources[request.url];
       if (!source && ['/community.js', '/community.css'].includes(request.url)) {
         source = [request.url.endsWith('.js') ? 'text/javascript' : 'text/css',
-          await readFile(join(repo, 'src/web', request.url.slice(1)))];
+          await readFile(new URL(request.url.slice(1), base))];
       }
       if (!source) { response.writeHead(404); response.end(); return; }
       response.setHeader('Content-Type', source[0]); response.end(source[1]);
@@ -63,8 +59,7 @@ async function app(t) {
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const browser = await playwright.chromium.launch({ headless: true,
-    ...(process.env.SOUNDSKIP_CHROMIUM ? { executablePath: process.env.SOUNDSKIP_CHROMIUM } : {}) });
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH });
   t.after(async () => { await browser.close(); server.close(); });
   const page = await browser.newPage({ viewport: { width: 1120, height: 700 } });
   const errors = [];
@@ -88,7 +83,7 @@ async function prepareVote(page) {
   await page.getByRole('heading', { name: 'Send a vote?' }).waitFor();
 }
 
-test('community stays manual, scoped and separately confirmed', { skip }, async t => {
+test('community stays manual, scoped and separately confirmed', async t => {
   const page = await app(t);
   await invitation(page);
   assert.equal(await page.evaluate(() => calls.length), 0);
@@ -144,7 +139,7 @@ test('community stays manual, scoped and separately confirmed', { skip }, async 
   assert.equal(await page.getByRole('button', { name: 'Look up community evidence' }).count(), 0);
 });
 
-test('different services, stale completions, no marker without manual draft', { skip }, async t => {
+test('different services, stale completions, no marker without manual draft', async t => {
   const page = await app(t);
   await invitation(page, 'https://other.example');
   await page.evaluate(() => mount({ noDraft: true }));

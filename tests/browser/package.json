@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test library.mjs && node editor.mjs && node smoke.mjs",
+    "test": "node --test library.mjs community.mjs && node editor.mjs && node smoke.mjs",
     "smoke": "node smoke.mjs",
     "validate-fixture": "node fixture.mjs"
   },

@@ -407,7 +407,10 @@ mod tests {
         ] {
             assert_status(&exchange(good.replace(from, to).as_bytes(), forbidden), 400);
         }
-        assert_status(&exchange(good[..good.len() - 1].as_bytes(), forbidden), 400);
+        assert_status(
+            &exchange(&good.as_bytes()[..good.len() - 1], forbidden),
+            400,
+        );
         let huge_header = good.replace(
             "Content-Length: 2",
             &format!("X-Large: {}\r\nContent-Length: 2", "x".repeat(8192)),

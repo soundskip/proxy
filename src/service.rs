@@ -64,6 +64,8 @@ struct State {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Snapshot {
+    #[serde(default)]
+    source_url: Option<String>,
     xml: String,
     final_url: Url,
     episodes: Vec<Item>,
@@ -83,14 +85,26 @@ struct Version {
     feed: String,
     episode: String,
     source: Url,
-    // Credentials belong to the registered feed origin, not enclosure hosts.
-    authorization: Option<String>,
+    // Accept old state without retaining its credential copies.
+    #[serde(
+        default,
+        skip_serializing,
+        rename = "authorization",
+        deserialize_with = "discard_authorization"
+    )]
+    _legacy_authorization: (),
     original: String,
     selected: String,
     digest: Option<String>,
     mime: Option<String>,
     created: u64,
     approval: Option<Approval>,
+}
+
+fn discard_authorization<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<(), D::Error> {
+    serde::de::IgnoredAny::deserialize(deserializer).map(|_| ())
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -154,13 +168,18 @@ impl Engine {
         state
             .versions
             .retain(|_, v| config.feeds.iter().any(|f| f.id == v.feed));
-        Ok(Self {
+        let engine = Self {
             config,
             store,
             state: Mutex::new(state),
             operation: Mutex::new(()),
             download,
-        })
+        };
+        if path.try_exists().map_err(|_| Error::Storage)? {
+            let state = engine.state.lock().map_err(|_| Error::Storage)?;
+            engine.save(&state)?;
+        }
+        Ok(engine)
     }
 
     fn save(&self, state: &State) -> Result<()> {
@@ -293,18 +312,13 @@ impl Engine {
             }
             let version = config::token().map_err(|_| Error::Storage)?;
             let original = config::token().map_err(|_| Error::Storage)?;
-            let authorization = if episode.url.origin() == source_url.origin() {
-                source.authorization.clone()
-            } else {
-                None
-            };
             next.versions.insert(
                 version.clone(),
                 Version {
                     feed: source.id.clone(),
                     episode: episode.id.clone(),
                     source: episode.url,
-                    authorization,
+                    _legacy_authorization: (),
                     original: original.clone(),
                     selected: original,
                     digest: None,
@@ -322,6 +336,7 @@ impl Engine {
         next.feeds.insert(
             source.id.clone(),
             Snapshot {
+                source_url: Some(source.url.clone()),
                 xml,
                 final_url: receipt.final_url,
                 episodes: items,
@@ -413,10 +428,30 @@ impl Engine {
         } else if record.digest.is_some() {
             return Err(Error::Missing);
         }
+        let source = self.feed(&record.feed)?;
+        {
+            let state = self.state.lock().map_err(|_| Error::Storage)?;
+            let current = state.feeds.get(&record.feed).is_some_and(|snapshot| {
+                snapshot.source_url.as_deref() == Some(source.url.as_str())
+                    && snapshot
+                        .episodes
+                        .iter()
+                        .any(|item| item.version == version && item.id == record.episode)
+            });
+            if !current {
+                return Err(Error::Missing);
+            }
+        }
+        let source_url = Url::parse(&source.url).map_err(|_| Error::Config)?;
+        let authorization = if record.source.origin() == source_url.origin() {
+            source.authorization.as_deref()
+        } else {
+            None
+        };
         let artifact = self.fetch_artifact(
             &record.original,
             &record.source,
-            record.authorization.as_deref(),
+            authorization,
             record.mime.as_deref(),
         )?;
         let mut next = self.state.lock().map_err(|_| Error::Storage)?.clone();

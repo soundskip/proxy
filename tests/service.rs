@@ -145,6 +145,246 @@ fn private_original_is_default_and_credentials_stay_at_feed_origin() {
     assert_eq!(calls[1].1, None);
 }
 
+fn restart(f: Fixture, cfg: config::Config) -> Fixture {
+    let Fixture {
+        _dir,
+        engine,
+        fake,
+        feed,
+        capability,
+    } = f;
+    drop(engine);
+    let engine = Arc::new(Engine::open(cfg, fake.clone()).unwrap());
+    Fixture {
+        _dir,
+        engine,
+        fake,
+        feed,
+        capability,
+    }
+}
+
+fn pending(f: &Fixture, same_origin: bool) -> String {
+    if same_origin {
+        *f.fake.xml.lock().unwrap() = FEED.replace("media.example", "publisher.example");
+    }
+    assert_eq!(f.engine.refresh().unwrap(), 1);
+    f.engine.episodes(&f.feed).unwrap().remove(0).version
+}
+
+#[test]
+fn pending_download_uses_current_authorization_before_or_after_refresh() {
+    for authorization in [None, Some("Bearer rotated-fixture".to_string())] {
+        for refresh in [None, Some(true), Some(false)] {
+            let f = fixture();
+            let version = pending(&f, true);
+            let mut cfg = f.engine.config.clone();
+            cfg.feeds[0].authorization = authorization.clone();
+            let f = restart(f, cfg);
+            if let Some(success) = refresh {
+                if !success {
+                    *f.fake.xml.lock().unwrap() = "invalid XML".into();
+                }
+                assert_eq!(f.engine.refresh().unwrap(), usize::from(success));
+            }
+            assert_eq!(f.engine.episodes(&f.feed).unwrap()[0].version, version);
+            let artifact = f.engine.media(&version).unwrap();
+            assert_eq!(fs::read(artifact.path).unwrap(), wav());
+            assert_eq!(
+                f.fake.calls.lock().unwrap().last().unwrap().1,
+                authorization
+            );
+        }
+    }
+}
+
+#[test]
+fn pending_download_scopes_current_auth_to_current_registered_origin() {
+    for source in [
+        "https://new-publisher.example/feed.xml",
+        "https://publisher.example:8443/feed.xml",
+    ] {
+        let f = fixture();
+        let version = pending(&f, true);
+        let mut cfg = f.engine.config.clone();
+        cfg.feeds[0].url = source.into();
+        cfg.feeds[0].authorization = Some("Bearer rotated-fixture".into());
+        let f = restart(f, cfg);
+        assert_eq!(f.engine.refresh().unwrap(), 1);
+        let current = f.engine.episodes(&f.feed).unwrap().remove(0);
+        assert_ne!(current.version, version);
+        assert!(matches!(
+            f.engine.media(&version),
+            Err(service::Error::Missing)
+        ));
+        f.engine.media(&current.version).unwrap();
+        let calls = f.fake.calls.lock().unwrap();
+        assert_eq!(
+            calls[calls.len() - 2].1.as_deref(),
+            Some("Bearer rotated-fixture")
+        );
+        assert_eq!(calls.last().unwrap().1, None);
+    }
+}
+
+#[test]
+fn pending_download_can_use_auth_when_new_subscription_origin_matches() {
+    let f = fixture();
+    let version = pending(&f, false);
+    let mut cfg = f.engine.config.clone();
+    cfg.feeds[0].url = "https://media.example/feed.xml".into();
+    cfg.feeds[0].authorization = Some("Bearer rotated-fixture".into());
+    let f = restart(f, cfg);
+    assert_eq!(f.engine.refresh().unwrap(), 1);
+    let current = f.engine.episodes(&f.feed).unwrap().remove(0);
+    assert_ne!(current.version, version);
+    assert!(matches!(
+        f.engine.media(&version),
+        Err(service::Error::Missing)
+    ));
+    f.engine.media(&current.version).unwrap();
+    assert_eq!(
+        f.fake.calls.lock().unwrap().last().unwrap().1.as_deref(),
+        Some("Bearer rotated-fixture")
+    );
+}
+
+#[test]
+fn changed_subscription_cannot_fetch_pending_media_without_successful_refresh() {
+    for refresh in [false, true] {
+        let f = fixture();
+        let version = pending(&f, true);
+        let mut cfg = f.engine.config.clone();
+        cfg.feeds[0].url = "https://new-publisher.example/feed.xml".into();
+        cfg.feeds[0].authorization = Some("Bearer rotated-fixture".into());
+        let f = restart(f, cfg);
+        if refresh {
+            f.fake
+                .fail_hosts
+                .lock()
+                .unwrap()
+                .push("new-publisher.example".into());
+            assert_eq!(f.engine.refresh().unwrap(), 0);
+        }
+        let before = f.fake.calls.lock().unwrap().len();
+        assert!(matches!(
+            f.engine.media(&version),
+            Err(service::Error::Missing)
+        ));
+        assert_eq!(f.fake.calls.lock().unwrap().len(), before);
+    }
+}
+
+#[test]
+fn removed_or_replaced_pending_media_is_never_downloaded() {
+    for replacement in [false, true] {
+        let f = fixture();
+        let version = pending(&f, true);
+        *f.fake.xml.lock().unwrap() = if replacement {
+            FEED.replace("media.example", "publisher.example")
+                .replace("original.wav", "replacement.wav")
+        } else {
+            format!(
+                "{}{}",
+                FEED.split_once("<item>").unwrap().0,
+                FEED.split_once("</item>").unwrap().1
+            )
+        };
+        assert_eq!(f.engine.refresh().unwrap(), 1);
+        let before = f.fake.calls.lock().unwrap().len();
+        assert!(matches!(
+            f.engine.media(&version),
+            Err(service::Error::Missing)
+        ));
+        assert_eq!(f.fake.calls.lock().unwrap().len(), before);
+        if replacement {
+            let current = f.engine.episodes(&f.feed).unwrap().remove(0);
+            assert_ne!(current.version, version);
+            f.engine.media(&current.version).unwrap();
+            assert_eq!(
+                f.fake.calls.lock().unwrap().last().unwrap().1.as_deref(),
+                Some("Bearer private-fixture")
+            );
+        }
+    }
+}
+
+#[test]
+fn subscription_removal_revokes_pending_and_bound_media() {
+    for bound in [false, true] {
+        let f = fixture();
+        let version = pending(&f, true);
+        if bound {
+            f.engine.media(&version).unwrap();
+        }
+        let mut cfg = f.engine.config.clone();
+        cfg.feeds.clear();
+        let f = restart(f, cfg);
+        let before = f.fake.calls.lock().unwrap().len();
+        assert!(matches!(
+            f.engine.media(&version),
+            Err(service::Error::Missing)
+        ));
+        assert_eq!(f.fake.calls.lock().unwrap().len(), before);
+    }
+}
+
+#[test]
+fn credential_and_origin_changes_preserve_bound_bytes_after_failed_refresh() {
+    let f = fixture();
+    let version = pending(&f, true);
+    let digest = f.engine.media(&version).unwrap().digest.clone();
+    let mut cfg = f.engine.config.clone();
+    cfg.feeds[0].url = "https://new-publisher.example/feed.xml".into();
+    cfg.feeds[0].authorization = None;
+    let f = restart(f, cfg);
+    *f.fake.xml.lock().unwrap() = "invalid XML".into();
+    *f.fake.media.lock().unwrap() = b"replacement must not be fetched".to_vec();
+    assert_eq!(f.engine.refresh().unwrap(), 0);
+    let before = f.fake.calls.lock().unwrap().len();
+    let retained = f.engine.media(&version).unwrap();
+    assert_eq!(retained.digest, digest);
+    assert_eq!(fs::read(retained.path).unwrap(), wav());
+    assert_eq!(f.fake.calls.lock().unwrap().len(), before);
+}
+
+#[test]
+fn state_never_retains_episode_authorization_and_scrubs_legacy_copies() {
+    let f = fixture();
+    let version = pending(&f, true);
+    let path = f.engine.config.data_dir.join("state.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(state["versions"][&version].get("authorization").is_none());
+    state["versions"][&version]["authorization"] = "Bearer obsolete-fixture".into();
+    state["feeds"][&f.feed]
+        .as_object_mut()
+        .unwrap()
+        .remove("source_url");
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut cfg = f.engine.config.clone();
+    cfg.feeds[0].authorization = Some("Bearer rotated-fixture".into());
+    let f = restart(f, cfg);
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("authorization"));
+    assert!(!saved.contains("obsolete-fixture"));
+    *f.fake.xml.lock().unwrap() = "invalid XML".into();
+    assert_eq!(f.engine.refresh().unwrap(), 0);
+    let before = f.fake.calls.lock().unwrap().len();
+    assert!(matches!(
+        f.engine.media(&version),
+        Err(service::Error::Missing)
+    ));
+    assert_eq!(f.fake.calls.lock().unwrap().len(), before);
+    *f.fake.xml.lock().unwrap() = FEED.replace("media.example", "publisher.example");
+    assert_eq!(f.engine.refresh().unwrap(), 1);
+    assert_eq!(f.engine.episodes(&f.feed).unwrap()[0].version, version);
+    f.engine.media(&version).unwrap();
+    assert_eq!(
+        f.fake.calls.lock().unwrap().last().unwrap().1.as_deref(),
+        Some("Bearer rotated-fixture")
+    );
+}
+
 #[test]
 fn all_enclosures_are_private_proxy_versions_before_on_demand_download() {
     let f = fixture();

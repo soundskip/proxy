@@ -1,0 +1,342 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile, mkdir } from 'node:fs/promises';
+
+// The browser dependency is supplied by the developer, not shipped with the UI.
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const base = new URL('../src/web/', import.meta.url);
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH || undefined,
+  headless: true,
+  args: ['--autoplay-policy=no-user-gesture-required'],
+});
+const common = `*{box-sizing:border-box}body{margin:0;background:#080F18;color:#D1D9DE;font:500 16px 'DM Sans',sans-serif}button,input,select{font:inherit}h1,h2,h3{font-family:Fraunces,serif;font-weight:600}:root{--bg:#080F18;--ink:#D1D9DE;--bright:#ECE9E1;--slate:#B0BFCC;--dim:#9AAFBF;--line:#223241;--rail:#0E1925;--active:#1C3043;--blue:#9AB5CB;--sand:#D2BB99;--panel:#12202E}`;
+const shared = `export async function api(name,payload={},signal){const response=await fetch('/api/'+name,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal});if(!response.ok)throw new Error(await response.text());return response.json()}
+export async function bytes(name,payload,signal){const response=await fetch('/api/'+name,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal});if(!response.ok)throw new Error(await response.text());return response.arrayBuffer()}
+export function cover(){const item=document.createElement('div');item.textContent='F';return item}`;
+const fixture = `import {openEditor,BoundedAudio,timestamp,parseTimestamp} from '/editor.js';
+window.drafts=new Map();window.backCount=0;
+window.mount=(episode={},allowMp3=true)=>openEditor(document.querySelector('main'),{id:'feed',title:'The Field Notebook'},{id:'episode',version:'v1',title:'A Map of Small Things',edited:false,...episode},()=>{window.backCount++;document.querySelector('main').replaceChildren()},window.drafts,allowMp3);
+window.BoundedAudio=BoundedAudio;window.timestamp=timestamp;window.parseTimestamp=parseTimestamp;
+window.audioStats={sources:[],active:0,maxActive:0,closed:0};
+const NativeAudio=window.AudioContext;
+window.AudioContext=class extends NativeAudio{
+createBufferSource(){const node=super.createBufferSource();const record={};window.audioStats.sources.push(record);const start=node.start.bind(node);const stop=node.stop.bind(node);const disconnect=node.disconnect.bind(node);let connected=false;
+node.start=(when)=>{record.when=when;record.duration=node.buffer.duration;connected=true;window.audioStats.active++;window.audioStats.maxActive=Math.max(window.audioStats.maxActive,window.audioStats.active);start(when)};
+node.stop=()=>{record.stopped=true;stop()};node.disconnect=()=>{if(connected){connected=false;window.audioStats.active--}disconnect()};return node}
+close(){window.audioStats.closed++;return super.close()}
+};`;
+const server = createServer(async (request, response) => {
+  try {
+    let content;
+    let mime = 'text/javascript';
+    if (request.url === '/') {
+      content = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/common.css"><link rel="stylesheet" href="/editor.css"></head><body><main></main><script type="module" src="/fixture.js"></script></body></html>';
+      mime = 'text/html';
+    } else if (request.url === '/shared.js') content = shared;
+    else if (request.url === '/fixture.js') content = fixture;
+    else if (request.url === '/common.css') { content = common; mime = 'text/css'; }
+    else if (request.url === '/editor.css') { content = await readFile(new URL('editor.css', base)); mime = 'text/css'; }
+    else if (request.url === '/editor.js') content = await readFile(new URL('editor.js', base));
+    else { response.writeHead(404); response.end(); return; }
+    response.writeHead(200, { 'Content-Type': mime, 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; font-src 'self'" });
+    response.end(content);
+  } catch { response.writeHead(500); response.end(); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+function wav(ms) {
+  const samples = Math.max(1, Math.round(ms * 8));
+  const buffer = Buffer.alloc(44 + samples * 2);
+  buffer.write('RIFF'); buffer.writeUInt32LE(buffer.length - 8, 4); buffer.write('WAVEfmt ', 8);
+  buffer.writeUInt32LE(16, 16); buffer.writeUInt16LE(1, 20); buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(8000, 24); buffer.writeUInt32LE(16000, 28); buffer.writeUInt16LE(2, 32); buffer.writeUInt16LE(16, 34);
+  buffer.write('data', 36); buffer.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++) buffer.writeInt16LE(Math.round(Math.sin(i * 2 * Math.PI * 233 / 8000) * 1000), 44 + i * 2);
+  return buffer;
+}
+let passed = 0;
+async function test(name, run, options = {}) {
+  const context = await browser.newContext({ viewport: options.phone ? { width: 390, height: 844 } : { width: 1120, height: 760 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const calls = [];
+  const errors = [];
+  const state = { duration: 7200000, cut: null, edited: false, version: 'v1', ...options };
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/api/*', async route => {
+    const name = new URL(route.request().url()).pathname.split('/').pop();
+    const payload = route.request().postDataJSON();
+    calls.push({ name, ...payload });
+    try {
+      if (state[`${name}Delay`]) await delay(state[`${name}Delay`]);
+      if (state.fail?.[name]) { await route.fulfill({ status: 409, body: state.fail[name] }); return; }
+      let result = {};
+      if (name === 'open') result = { session: 'session', duration_ms: state.duration, clock: state.clock || 'decoded', edited: state.edited, cut: state.cut };
+      if (name === 'wave') {
+        assert.ok(payload.end_ms - payload.start_ms <= 300000);
+        assert.ok(payload.bins <= 2048);
+        result = { peaks: Array.from({ length: payload.bins }, (_, i) => .04 + Math.abs(Math.sin(i * .33) * Math.cos(i * .13)) * .7) };
+      }
+      if (name === 'audio' || name === 'join') {
+        if (name === 'audio') assert.ok(payload.end_ms - payload.start_ms <= 12000);
+        await route.fulfill({ contentType: 'audio/wav', body: wav(name === 'join' ? (state.joinMs || 6000) : payload.end_ms - payload.start_ms) });
+        return;
+      }
+      if (name === 'preview') result = { ticket: 'ticket', before_ms: state.beforeMs ?? 3000, after_ms: state.afterMs ?? 3000, peaks: Array.from({ length: 512 }, (_, i) => .03 + Math.abs(Math.sin(i * .31)) * .5) };
+      if (name === 'approve') { state.version = 'v2'; state.edited = true; }
+      if (name === 'restore') { assert.equal(payload.version, state.version); state.edited = false; state.version = 'v3'; }
+      if (name === 'library') result = { feeds: [{ id: 'feed', title: 'The Field Notebook', episodes: [{ id: 'episode', version: state.version, title: 'A Map of Small Things', edited: state.edited }] }], allow_mp3_reencode: true };
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify(result) });
+    } catch (error) { if (!/closed|intercepted|Invalid Interception/.test(error.message)) errors.push(error.message); }
+  });
+  try {
+    await page.goto(origin);
+    await page.waitForFunction(() => window.mount);
+    await run({ page, calls, state });
+    assert.deepEqual(errors, []);
+    console.log(`ok ${++passed} - ${name}`);
+  } catch (error) {
+    console.error(`not ok - ${name}`);
+    throw error;
+  } finally { await context.close(); }
+}
+async function mount(page, episode) {
+  await page.evaluate(value => window.mount(value), episode);
+  await page.getByRole('button', { name: 'Start cut', exact: true }).waitFor();
+}
+async function startCut(page) {
+  await page.getByRole('button', { name: 'Start cut', exact: true }).click();
+  await page.getByRole('button', { name: 'Preview cut', exact: true }).waitFor();
+}
+async function screenshot(page, name) {
+  if (!process.env.EDITOR_SCREENSHOT_DIR) return;
+  await mkdir(process.env.EDITOR_SCREENSHOT_DIR, { recursive: true });
+  await page.waitForFunction(() => document.querySelector('.editor-wave')?.getAttribute('aria-busy') !== 'true');
+  await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT_DIR}/${name}.png`, fullPage: true });
+}
+try {
+  await test('timestamps round and reject invalid boundaries', async ({ page }) => {
+    assert.deepEqual(await page.evaluate(() => [window.timestamp(3599999, 1), window.timestamp(3600000, 3), window.parseTimestamp('1:12:14.200'), window.parseTimestamp('72:14.2'), window.parseTimestamp('1:99'), window.parseTimestamp('NaN'), window.parseTimestamp('1:00.1234')]), ['1:00:00.0', '1:00:00.000', 4334200, 4334200, null, null, null]);
+  });
+  await test('long recording pans and zooms independently, edits inline and with keyboard', async ({ page, calls }) => {
+    await page.evaluate(() => window.drafts.set('v1', { start_ms: 4334200, end_ms: 4382600 }));
+    await page.evaluate(() => window.mount());
+    const handle = page.getByRole('slider', { name: 'Cut start', exact: true });
+    await handle.waitFor();
+    await page.getByRole('combobox', { name: 'Waveform zoom' }).selectOption('30000');
+    await page.getByRole('button', { name: /End timestamp.*outside visible/ }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.drafts.get('v1')), { start_ms: 4334200, end_ms: 4382600 });
+    await handle.focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.evaluate(() => window.drafts.get('v1').start_ms), 4334300);
+    await page.keyboard.press('Enter');
+    const input = page.getByRole('textbox', { name: 'Start timestamp' });
+    await input.fill('1:12:14.250');
+    await page.getByRole('button', { name: 'Set', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.drafts.get('v1').start_ms), 4334250);
+    await page.getByRole('button', { name: /Start timestamp.*edit timestamp/ }).click();
+    await input.fill('2:00:00');
+    await page.getByRole('button', { name: 'Set', exact: true }).click();
+    assert.equal(await input.evaluate(node => node.validity.valid), false);
+    await page.keyboard.press('Escape');
+    await page.getByRole('slider', { name: 'Visible waveform window' }).evaluate(node => { node.value = '6000000'; node.dispatchEvent(new Event('input', { bubbles: true })); });
+    assert.deepEqual(await page.evaluate(() => window.drafts.get('v1')), { start_ms: 4334250, end_ms: 4382600 });
+    assert.equal(await page.getByRole('slider', { name: 'Original audio playhead' }).getAttribute('aria-valuenow'), '4328200');
+    await page.getByRole('button', { name: /Start timestamp.*outside visible/ }).click();
+    await handle.waitFor();
+    await screenshot(page, 'editor-zoom-desktop');
+    assert.ok(calls.filter(call => call.name === 'wave').every(call => call.end_ms - call.start_ms <= 300000));
+  });
+  await test('pointer selection, drag handles and cancel restore the previous cut', async ({ page }) => {
+    await mount(page);
+    const wave = page.getByRole('group', { name: 'Original waveform', exact: true });
+    const box = await wave.boundingBox();
+    await page.mouse.move(box.x + box.width * .2, box.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * .6, box.y + 100, { steps: 5 });
+    await page.mouse.up();
+    const original = await page.evaluate(() => window.drafts.get('v1'));
+    assert.ok(original.end_ms - original.start_ms > 45000);
+    const handle = page.getByRole('slider', { name: 'Cut start', exact: true });
+    const x = await handle.getAttribute('aria-valuenow');
+    const hit = await handle.locator('rect').last().boundingBox();
+    await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hit.x + hit.width / 2 + 40, hit.y + hit.height / 2);
+    await page.mouse.up();
+    assert.ok(await page.evaluate(() => window.drafts.get('v1').start_ms) > Number(x));
+    const beforeCancel = await page.evaluate(() => window.drafts.get('v1'));
+    await page.mouse.move(box.x + 50, box.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 110, box.y + 100);
+    await wave.dispatchEvent('pointercancel', { pointerId: 1 });
+    await page.mouse.up();
+    assert.deepEqual(await page.evaluate(() => window.drafts.get('v1')), beforeCancel);
+  });
+  await test('approval requires complete join playback and restore uses refreshed version', async ({ page, calls }) => {
+    await mount(page);
+    await startCut(page);
+    await page.getByRole('button', { name: 'Preview cut', exact: true }).click();
+    const approve = page.getByRole('button', { name: 'Approve locally', exact: true });
+    await approve.waitFor();
+    assert.equal(await approve.isDisabled(), true);
+    await page.getByRole('button', { name: 'Replay preview', exact: true }).click();
+    await page.getByRole('button', { name: 'Pause audio', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Pause audio', exact: true }).click();
+    assert.equal(await approve.isDisabled(), true);
+    assert.equal(calls.some(call => call.name === 'approve'), false);
+    await page.getByRole('button', { name: 'Replay preview', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('.editor-footer .editor-primary').disabled, { timeout: 10000 });
+    await screenshot(page, 'editor-preview-desktop');
+    await approve.click();
+    assert.equal(await page.getByRole('button', { name: 'Back to episodes', exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Edit cut', exact: true }).isDisabled(), true);
+    await page.getByRole('heading', { name: 'Cut applied', exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.drafts.has('v1')), false);
+    assert.equal(calls.filter(call => call.name === 'approve').length, 1);
+    await page.getByRole('button', { name: 'Restore original…', exact: true }).last().click();
+    await page.getByRole('button', { name: 'Restore original', exact: true }).click();
+    await page.getByRole('heading', { name: 'Original restored', exact: true }).waitFor();
+    assert.equal(calls.find(call => call.name === 'restore').version, 'v2');
+  }, { approveDelay: 200 });
+  await test('phone layout has visible boundary timestamps and no horizontal overflow', async ({ page }) => {
+    await page.evaluate(() => { window.drafts.set('v1', { start_ms: 4334200, end_ms: 4382600 }); window.mount(); });
+    await page.getByRole('button', { name: 'Preview cut', exact: true }).waitFor();
+    await page.getByRole('combobox', { name: 'Waveform zoom' }).selectOption('30000');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    const font = await page.getByRole('button', { name: /Start timestamp/ }).locator('text').evaluate(node => node.getBoundingClientRect().height);
+    assert.ok(font >= 12);
+    await screenshot(page, 'editor-zoom-phone');
+    await page.getByRole('button', { name: 'Preview cut', exact: true }).click();
+    await page.getByRole('heading', { name: 'Preview cut', exact: true }).waitFor();
+    await screenshot(page, 'editor-preview-phone');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  }, { phone: true });
+  await test('bounded Web Audio schedules contiguous chunks and releases nodes', async ({ page, calls }) => {
+    await page.evaluate(() => {
+      window.playResult = null;
+      window.testPlayer = new window.BoundedAudio(() => {}, () => {}, error => { window.playResult = error.message; });
+      window.testPlayer.play(0, 1000, async (start, end, signal) => {
+        const response = await fetch('/api/audio', { method: 'POST', body: JSON.stringify({ session: 'session', start_ms: start, end_ms: end }), signal });
+        return response.arrayBuffer();
+      }, 120, () => { window.playResult = 'complete'; });
+    });
+    await page.waitForFunction(() => window.playResult !== null);
+    assert.equal(await page.evaluate(() => window.playResult), 'complete');
+    const stats = await page.evaluate(() => window.audioStats);
+    assert.ok(stats.maxActive <= 2);
+    assert.equal(stats.active, 0);
+    for (let i = 1; i < stats.sources.length; i++) assert.ok(Math.abs(stats.sources[i].when - stats.sources[i - 1].when - stats.sources[i - 1].duration) < .002);
+    const ranges = calls.filter(call => call.name === 'audio');
+    for (let i = 1; i < ranges.length; i++) assert.equal(ranges[i].start_ms, ranges[i - 1].end_ms);
+    await page.evaluate(() => window.testPlayer.dispose());
+  });
+  await test('original audio is bounded and detachment cancels playback and pending wave work', async ({ page, calls }) => {
+    await mount(page);
+    await page.getByRole('button', { name: 'Play original audio', exact: true }).click();
+    await page.waitForFunction(() => window.audioStats.active === 2);
+    const audio = calls.filter(call => call.name === 'audio');
+    assert.equal(audio.length, 2);
+    assert.equal(audio[0].end_ms, audio[1].start_ms);
+    await page.evaluate(() => document.querySelector('main').remove());
+    await page.waitForFunction(() => window.audioStats.active === 0 && window.audioStats.closed === 1);
+    await page.waitForFunction(() => !window.testPlayer);
+    assert.equal(calls.filter(call => call.name === 'audio').length, 2);
+    assert.ok(calls.some(call => call.name === 'close'));
+  });
+  await test('seeking during an audio request never starts stale chunks', async ({ page, calls }) => {
+    await mount(page);
+    await page.getByRole('button', { name: 'Play original audio', exact: true }).click();
+    await page.getByRole('button', { name: 'Pause audio', exact: true }).waitFor();
+    await page.getByRole('slider', { name: 'Original audio playhead', exact: true }).focus();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => window.audioStats.active === 2);
+    assert.equal(calls.filter(call => call.name === 'audio').some(call => call.start_ms === 1000), true);
+    assert.equal(await page.evaluate(() => window.audioStats.sources.length), 2);
+    await page.getByRole('button', { name: 'Pause audio', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.audioStats.active), 0);
+  }, { audioDelay: 200 });
+  await test('largest waveform windows stay bounded after fractional pointer panning', async ({ page, calls }) => {
+    await mount(page);
+    await page.getByRole('combobox', { name: 'Waveform zoom' }).selectOption('300000');
+    await page.getByRole('group', { name: 'Original waveform', exact: true }).dispatchEvent('wheel', { deltaY: .7 });
+    await page.waitForFunction(() => document.querySelector('.editor-wave').getAttribute('aria-busy') === 'false');
+    assert.ok(calls.filter(call => call.name === 'wave').length > 0);
+    assert.ok(calls.filter(call => call.name === 'wave').every(call => call.end_ms - call.start_ms <= 300000));
+  });
+  await test('late join response cannot replace the library after leaving', async ({ page, calls }) => {
+    await mount(page); await startCut(page);
+    await page.getByRole('button', { name: 'Preview cut', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.editor-primary')?.textContent === 'Preparing preview…');
+    await page.getByRole('button', { name: 'Back to episodes', exact: true }).click();
+    await delay(350);
+    assert.equal(await page.evaluate(() => document.querySelector('main').childElementCount), 0);
+    assert.equal(await page.evaluate(() => window.audioStats.active), 0);
+    assert.equal(calls.some(call => call.name === 'approve'), false);
+  }, { joinDelay: 200 });
+  await test('late open closes its scratch session after leaving', async ({ page, calls }) => {
+    await page.evaluate(() => window.mount());
+    await page.getByRole('button', { name: 'Back to episodes', exact: true }).click();
+    await delay(350);
+    assert.equal(await page.evaluate(() => window.backCount), 1);
+    assert.equal(calls.filter(call => call.name === 'close').length, 1);
+    assert.equal(calls.filter(call => call.name === 'wave').length, 0);
+  }, { openDelay: 200 });
+  await test('changing a draft cancels a pending preview and never exposes stale approval', async ({ page, calls }) => {
+    await mount(page); await startCut(page);
+    await page.getByRole('button', { name: 'Preview cut', exact: true }).click();
+    await page.getByRole('slider', { name: 'Cut end', exact: true }).focus();
+    await page.keyboard.press('ArrowLeft');
+    await delay(350);
+    assert.equal(await page.getByRole('button', { name: 'Approve locally', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Preview cut', exact: true }).isEnabled(), true);
+    assert.equal(calls.filter(call => call.name === 'join').length, 0);
+  }, { previewDelay: 200 });
+  await test('changed downloads keep old drafts and offer fresh review without applying cuts', async ({ page, calls, state }) => {
+    await mount(page); await startCut(page);
+    await page.getByRole('button', { name: 'Preview cut', exact: true }).click();
+    await page.getByRole('heading', { name: 'This download changed', exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.drafts.has('v1')), true);
+    assert.equal(calls.some(call => call.name === 'approve'), false);
+    delete state.fail.preview;
+    state.version = 'v2';
+    await page.getByRole('button', { name: 'Review new audio', exact: true }).click();
+    await page.getByRole('button', { name: 'Start cut', exact: true }).waitFor();
+    assert.equal(calls.filter(call => call.name === 'open').at(-1).version, 'v2');
+  }, { fail: { preview: 'This download changed. Open the episode again.' } });
+  await test('MP3 permission stays opt-in and the preview explains re-encoding', async ({ page, calls }) => {
+    await page.evaluate(() => window.mount({}, false));
+    await page.getByRole('button', { name: 'Start cut', exact: true }).waitFor();
+    await startCut(page);
+    await page.getByRole('button', { name: 'Preview cut', exact: true }).click();
+    await page.getByRole('alert').waitFor();
+    assert.match(await page.getByRole('alert').textContent(), /Enable local MP3/);
+    assert.equal(calls.some(call => call.name === 'preview'), false);
+    await page.evaluate(() => window.mount({}, true));
+    await page.getByRole('button', { name: 'Preview cut', exact: true }).click();
+    await page.getByText('MP3 cuts are re-encoded locally; this WAV preview checks the join.', { exact: true }).waitFor();
+  }, { clock: 'ffmpeg-decoded-v1' });
+  await test('non-stale errors remain inline and do not enable approval', async ({ page }) => {
+    await mount(page); await startCut(page);
+    await page.getByRole('button', { name: 'Preview cut', exact: true }).click();
+    await page.getByRole('alert').waitFor();
+    assert.equal(await page.getByRole('alert').textContent(), 'Audio conversion failed.');
+    assert.equal(await page.getByRole('heading', { name: 'This download changed', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Preview cut', exact: true }).isEnabled(), true);
+  }, { fail: { preview: 'Audio conversion failed.' } });
+  await test('multi-cut episodes only offer restore and cancellation preserves the edit', async ({ page, calls }) => {
+    await page.evaluate(() => window.mount({ edited: true }));
+    await page.getByRole('heading', { name: 'This episode has multiple cuts', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Start cut', exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Restore original…', exact: true }).last().click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.getByRole('heading', { name: 'This episode has multiple cuts', exact: true }).waitFor();
+    assert.equal(calls.some(call => call.name === 'approve' || call.name === 'restore'), false);
+  }, { edited: true });
+  console.log(`${passed} editor checks passed`);
+} finally {
+  await browser.close();
+  await new Promise(resolve => server.close(resolve));
+}

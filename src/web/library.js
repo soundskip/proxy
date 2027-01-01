@@ -239,7 +239,7 @@ export function mount(root) {
     const home = button('', () => { phoneEpisodes = false; go('library'); }, 'lib-home');
     home.setAttribute('aria-label', 'Soundskip library');
     const logo = el('img', 'lib-logo');
-    logo.src = './logo.svg';
+    logo.src = '/logo.svg';
     logo.alt = 'Soundskip';
     home.append(logo);
     const settings = button('Settings', () => go('settings'), 'lib-settings-button', 'settings');

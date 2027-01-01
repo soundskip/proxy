@@ -177,7 +177,7 @@ async function screenshot(page, name) {
 test('split library: search, drafts, edited filter and editor contract', { skip }, async t => {
   const { page, state } = await app(t);
   await ready(page);
-  assert.equal(await page.locator('.lib-logo').getAttribute('src'), './logo.svg');
+  assert.equal(await page.locator('.lib-logo').getAttribute('src'), '/logo.svg');
   assert.equal(await page.evaluate(() => location.hash), '');
   assert.equal(await page.locator('.lib-feed').count(), 4);
   assert.equal(await page.locator('.lib-episode').count(), 5);

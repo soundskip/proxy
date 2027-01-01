@@ -50,6 +50,7 @@ docker compose run --rm --no-deps --entrypoint /bin/sh proxy -eu -c '
   test "$(id -u):$(id -g)" = "65532:65532"
   test -r /private/config.json && test -w /private
   test -s /etc/ssl/certs/ca-certificates.crt
+  test -s /usr/share/licenses/soundskip-proxy/LICENSE
   if touch /usr/local/bin/forbidden-write 2>/dev/null; then exit 1; fi
   ffmpeg -hide_banner -loglevel error -f lavfi -i anullsrc=r=8000:cl=mono \
     -t 0.25 -c:a libmp3lame /private/codec-smoke.mp3

@@ -70,3 +70,7 @@ cargo fmt --check
 ```
 
 Tests use synthetic fixtures and loopback or injected transports, not real feeds or user recordings. Install FFmpeg for the MP3 tests. [Service configuration and delivery contract](docs/core.md).
+
+## License
+
+The Soundskip proxy software is licensed under [AGPL-3.0-only](LICENSE). This license does not grant rights to podcast audio or community data. Third-party dependencies retain their own licenses.

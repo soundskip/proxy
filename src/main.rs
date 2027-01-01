@@ -1,6 +1,6 @@
 use clap::{Args, Parser, Subcommand};
 use serde::Deserialize;
-use soundskip_proxy::{community, config, service};
+use soundskip_proxy::{alternates, community, config, service};
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Parser)]
@@ -73,6 +73,8 @@ enum Command {
     Prune(Location),
     /// Review and explicitly contribute community evidence using the local SDK.
     Community(community::CommunityArgs),
+    /// Compare local recordings with known ad fills without making edits.
+    Alternates(alternates::AlternateArgs),
 }
 
 #[derive(Args)]
@@ -294,6 +296,7 @@ fn run(command: Command) -> Result<(), String> {
             .map_err(|e| e.to_string()),
         Command::Prune(location) => open(&location)?.prune().map_err(|e| e.to_string()),
         Command::Community(args) => community::run(args).map_err(|e| e.to_string()),
+        Command::Alternates(args) => alternates::run(args).map_err(|e| e.to_string()),
     }
 }
 

@@ -4,7 +4,7 @@ The proxy is a headless, opt-in service for one trusted local administrator. It 
 
 ## Docker setup
 
-Use Docker Engine with the Compose v2 plugin on Linux. Docker Desktop also needs access to the chosen host directory. The image builds from this repository alone and includes FFmpeg and TLS certificate roots. These commands build a local image; they do not pull a published Soundskip release or deploy a public service.
+Use Docker Engine with the Compose v2 plugin on Linux. Docker Desktop also needs access to the chosen host directory. The image builds from this repository alone and includes FFmpeg and TLS certificate roots. The proxy software's [license](../LICENSE) is included at `/usr/share/licenses/soundskip-proxy/LICENSE`. These commands build a local image; they do not pull a published Soundskip release or deploy a public service.
 
 From the repository root:
 

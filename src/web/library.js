@@ -1,5 +1,6 @@
 import { api, cover } from './shared.js';
 import { openEditor } from './editor.js';
+import { invitationControl, forgetInvitation } from './community.js';
 
 const drafts = new Map();
 const icons = {
@@ -375,7 +376,7 @@ export function mount(root) {
           notice = '';
           problem = '';
           load();
-        }, drafts, data.allow_mp3_reencode);
+        }, drafts, data.allow_mp3_reencode, data.community_server);
       }, 'lib-episode');
       const title = el('span', 'lib-episode-title', episode.title);
       const meta = el('span', 'lib-episode-meta', [episode.date, episode.duration].filter(Boolean).join('  ·  '));
@@ -602,7 +603,14 @@ export function mount(root) {
     const url = field(form, 'Service URL', 'url', data.community_server || '');
     url.placeholder = 'https://markers.example';
     url.maxLength = 16384;
-    paragraphs(form, ['Saving will not contact the service. Leave the URL empty to disconnect it.', 'Private feeds never use community lookups.', 'Invited contributions remain available through the command line. This screen does not send submissions.']);
+    paragraphs(form, ['Saving will not contact the service. Leave the URL empty to disconnect it.', 'Private feeds never use community lookups.']);
+    if (data.community_server) {
+      const invitation = invitationControl(data.community_server);
+      form.append(invitation);
+      url.addEventListener('input', () => {
+        invitation.hidden = url.value.trim() !== data.community_server;
+      });
+    }
     const footer = el('div', 'lib-actions');
     footer.append(button('Cancel', () => go('settings')));
     const save = el('button', 'lib-button lib-primary', 'Save service');
@@ -612,6 +620,7 @@ export function mount(root) {
     form.addEventListener('submit', event => {
       event.preventDefault();
       if (!form.reportValidity()) return;
+      if (url.value.trim() !== data.community_server) forgetInvitation();
       command('settings', settingsPayload({ community_server: url.value.trim() || null }), 'settings', 'Community service setting saved. No service request was sent.');
     });
     content.append(form);

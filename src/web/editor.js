@@ -1,4 +1,5 @@
 import { api, bytes, cover } from './shared.js';
+import { communityReview } from './community.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const WINDOW_MS = 120000;
@@ -158,7 +159,7 @@ export class BoundedAudio {
   }
 }
 
-export function openEditor(root, feed, episode, back, drafts, allowMp3) {
+export function openEditor(root, feed, episode, back, drafts, allowMp3, server) {
   activeEditor?.();
   const screen = element('section', 'editor');
   screen.setAttribute('aria-label', 'Episode review');
@@ -215,6 +216,20 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3) {
   const restoreAction = button('Restore original…', () => confirmRestore());
   restoreAction.disabled = !edited;
   menu.append(restoreAction);
+  if (feed.public && server) {
+    menu.append(button('Community markers…', () => {
+      if (busy || committing || !isAlive()) return;
+      if (!session || mode !== 'editing') {
+        showError(new Error('Open the original audio first.'));
+        return;
+      }
+      const draft = !mp3 && !edited ? drafts.get(currentEpisode.version) : null;
+      dispose();
+      communityReview(root, feed, currentEpisode, server, draft || null, () => {
+        openEditor(root, feed, currentEpisode, back, drafts, allowMp3, server);
+      });
+    }));
+  }
   header.append(button('←', () => leave(), 'editor-back'), artwork, title, more, menu);
   header.firstChild.setAttribute('aria-label', 'Back to episodes');
   const body = element('div', 'editor-body');
@@ -305,7 +320,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3) {
       const currentFeed = fresh.feeds.find(item => item.id === feed.id);
       const current = currentFeed?.episodes.find(item => item.id === episode.id);
       if (!current) throw new Error('This episode is no longer in the library. Go back to episodes.');
-      openEditor(root, currentFeed, current, back, drafts, fresh.allow_mp3_reencode);
+      openEditor(root, currentFeed, current, back, drafts, fresh.allow_mp3_reencode, fresh.community_server);
     } catch (error) { showError(error); }
     finally { busy = false; }
   }

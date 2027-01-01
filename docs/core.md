@@ -1,6 +1,6 @@
 # Headless service
 
-`soundskip-proxy` gives a self-hosting listener private RSS and immutable audio URLs. It downloads registered feeds and audio to that listener's host. Original audio is the default. Community matches are review material, never permission to cut audio. The service has no UI or HTTP administration.
+`soundskip-proxy` gives a self-hosting listener private RSS and immutable audio URLs. It downloads registered feeds and audio to that listener's host. Original audio is the default. Community matches are review material, never permission to cut audio. `serve` exposes no UI or HTTP administration. The separate opt-in native [`web` command](web.md) runs RSS plus loopback-only browser administration.
 
 ## Start
 
@@ -33,7 +33,7 @@ Feed retrieval and media downloads allow public network destinations only. Priva
 
 ## Administration
 
-Stop `serve` before running other commands against its data directory. A single-process cache lock prevents competing instances. Restart to apply configuration changes. CLI administration uses the current OS user's access to private configuration and state, with no remote admin token or web routes.
+Stop `serve` or `web` before running CLI commands against its data directory. A single-process cache lock prevents competing instances. Restart to apply manual configuration changes. CLI administration uses the current OS user's access to private configuration and state. In-page administration uses the running `web` process; it has a separate loopback listener and an ephemeral startup token, never a remote admin endpoint.
 
 ```sh
 soundskip-proxy feed list --config CONFIG
@@ -100,7 +100,7 @@ Each media version freezes its first successfully downloaded representation. Rep
 
 Media uses digest ETags, exact lengths, GET/HEAD, single byte ranges, If-Range and If-None-Match. Missing bound versions return expired instead of refetching different bytes. Old index records expire with configured retention; unknown versions then return not found. Cache budgets can evict bytes before their maximum age. Configuration allows at most 64 subscriptions. The private index is bounded to 5,000 retained versions and 16 MiB; a refresh exceeding either index limit retains the previous snapshot. Cache pruning does not rewrite old media URLs.
 
-The HTTP listener uses four fixed workers, one request per connection, a 10-second header deadline, 16 KiB total header limit, 64 headers, a 1 KiB target limit, and a 120-second response deadline. It rejects duplicate header names, request bodies and transfer encodings. It checks Host, rejects browser Origin headers, and exposes only `/healthz` and capability feed/media routes. All responses use private no-store caching, no-referrer, nosniff and a restrictive browser content-security policy. Unrecognized enclosure MIME types are delivered as download attachments, not executable web content. The service does not log request targets or upstream error strings.
+The RSS HTTP listener uses four fixed workers, one request per connection, a 10-second header deadline, 16 KiB total header limit, 64 headers, a 1 KiB target limit, and a 120-second response deadline. It rejects duplicate header names, request bodies and transfer encodings. It checks Host, rejects browser Origin headers, and exposes only `/healthz` and capability feed/media routes. All responses use private no-store caching, no-referrer, nosniff and a restrictive browser content-security policy. Unrecognized enclosure MIME types are delivered as download attachments, not executable web content. The service does not log request targets or upstream error strings.
 
 ## Tests
 

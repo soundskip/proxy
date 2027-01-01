@@ -2,6 +2,8 @@
 
 `community` operates on a downloaded original supplied by the local administrator. It never downloads audio, changes playback, or edits the original. A proposal is evidence for review, not permission to remove audio. Keep private and tokenized feeds local; a hashed episode key does not make their identifiers public.
 
+For the separate browser integration, see [public-only community review](web.md#public-only-community-review). The commands below remain the headless workflow; stop a running `serve` or `web` before commands that open the same proxy data directory. Browser contributions are limited to manually selected supported PCM WAV intervals, even though the CLI also supports encoded-clock MP3 marks.
+
 ## Local marks
 
 Derive the v1 key locally from exact public publisher identity strings. Use the publisher's podcast GUID when available; otherwise use its original public feed URL. Preserve the episode GUID exactly. Neither identity input is sent by `identify`.

@@ -4,7 +4,7 @@ Use this guide after the [quick start](../README.md#quick-start). These examples
 
 ## Stop before administration
 
-Run one process per data directory on local storage with working file locks. Stop `serve` before changing configuration, adding feeds, checking status, refreshing, pruning, or reviewing edits. A competing CLI process fails with `cache or state unavailable; stop any other instance`. Do not remove the lock or run multiple replicas against the same volume. Restart to apply changes.
+Run one process per data directory on local storage with working file locks. Stop `serve` or `web` before manual configuration changes or any CLI administration, including adding feeds, checking status, refreshing, pruning, and reviewing edits. In builds with [browser administration](web.md), in-page operations use the running `web` process. A competing CLI process fails with `cache or state unavailable; stop any other instance`. Do not remove the lock or run multiple replicas against the same volume. Restart to apply changes.
 
 ```sh
 CONFIG="$HOME/soundskip-private/config.json"
@@ -22,7 +22,7 @@ Episode entries contain a local `id`, immutable `version`, original-byte `digest
 
 ## Protect subscription URLs
 
-Anyone with a capability URL can read the subscription and its media. There is no separate app password. Config, source files, state, and backups also contain sensitive feed information. Use private storage, an unprivileged account, and mode `600` files in mode `700` directories on Unix; use equivalent private ACLs elsewhere. Keep exports, approval files, and editor backup files private too.
+Anyone with a capability URL can read the subscription and its media. There is no separate app password. The separate browser startup link grants administration and must also stay private; its token is not a subscription capability. Never capture `web` startup stdout in logs. Config, source files, state, and backups also contain sensitive feed information. Use private storage, an unprivileged account, and mode `600` files in mode `700` directories on Unix; use equivalent private ACLs elsewhere. Keep exports, approval files, and editor backup files private too.
 
 Use a private network and a TLS terminator for other devices. Set `public_base` to the exact address the app uses, preserve its Host authority through the reverse proxy, and disable request/access logs containing URL paths. The binary itself does not provide TLS. An app provider may learn or store the URL when syncing subscriptions; use an app whose subscription handling you trust. Publisher descriptions and other preserved metadata may contain private links. The proxy is not an anonymizer.
 
@@ -50,7 +50,7 @@ Every enclosure stays behind the proxy, including episodes not yet downloaded. O
 
 ## Review edits and return to originals
 
-Original playback is the default. Unknown community data, a missing match, or a processing failure does not authorize a cut. A rejected approval leaves the current selection unchanged, including any edit you previously approved. Use the [approval workflow](core.md#administration) to create a decoded preview, bind a private approval file to the exact original-byte digest and clock, preview the edited joins, and approve only after listening.
+Original playback is the default. Unknown community data, a missing match, or a processing failure does not authorize a cut. A rejected approval leaves the current selection unchanged, including any edit you previously approved. Use the [browser workflow](web.md#review-a-cut) for a single cut, or the [CLI approval workflow](core.md#administration) to create a decoded preview, bind a private approval file to the exact original-byte digest and clock, preview the edited joins, and approve only after listening.
 
 Only signed 16-bit mono 8 kHz PCM WAV and supported MP3 are editable. MP3 editing requires `allow_mp3_reencode:true` and local FFmpeg; it is lossy, with possible encoder delay/padding. An encoded MP3 community clock is not a decoded-preview approval clock. Unsupported originals can still be delivered intact; editing support is narrower than playback delivery. [Audio contract](audio.md).
 
@@ -119,4 +119,4 @@ For immediate removal of all proxy-managed local data, keep the service stopped,
 
 Subscriptions default to `public:false`; the RSS service makes no automatic community lookups or writes. Marking a subscription `public:true` permits explicit candidate lookup when a trusted `community_server` is configured. That read reveals a public episode key to the metadata server, not audio or feed credentials. Keep private/tokenized source identities local, including hashed identities.
 
-Contributions require an existing invitation, public material you are authorized to contribute, and separate prepare, review, and confirmed-send commands. Preparation sends nothing. Flags assert existing permission; they do not create rights or enrollment. There is no public intake, automatic contribution, or automatic approval from a match. Follow [local review and invited contributions](community.md) only if you deliberately choose that workflow. Keep pending files for explicit retry after uncertain results; do not create fresh submissions blindly.
+Contributions require an existing invitation, public material you are authorized to contribute, and separate prepare, review, and confirmed-send steps. Builds with the [public-only community screens](web.md#public-only-community-review) keep the same explicit review boundary; other builds use the CLI. Preparation sends nothing. Flags assert existing permission; they do not create rights or enrollment. There is no public intake, automatic contribution, or automatic approval from a match. Follow [local review and invited contributions](community.md) only if you deliberately choose that workflow. Keep pending files for explicit retry after uncertain results; do not create fresh submissions blindly.

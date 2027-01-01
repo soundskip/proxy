@@ -51,7 +51,7 @@ The default address is `http://127.0.0.1:8787`. On a phone, that address means t
 
 ## Use and maintain
 
-Stop `serve` with Ctrl-C before running any administration command against the same data directory. Restart it afterward. There is no web administration or UI.
+Stop `serve` (or `web`, in builds that include it) with Ctrl-C before CLI administration against the same data directory. Restart afterward. The opt-in [local browser guide](docs/web.md) covers native `web --config PATH`, cut review, and its loopback-only security boundary; Docker stays headless.
 
 - [Operating guide](docs/operations.md): inspect episodes, rotate or revoke a URL, recover failures, back up, restore, and delete local data.
 - [Review and approve edits](docs/core.md#administration): preview the original, verify exact digest and clock, listen to edited joins, then explicitly approve. Restoration publishes an intact-original version without rewriting old URLs.

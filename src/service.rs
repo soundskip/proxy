@@ -69,6 +69,8 @@ struct State {
 #[serde(deny_unknown_fields)]
 struct Snapshot {
     #[serde(default)]
+    updated: Option<u64>,
+    #[serde(default)]
     source_url: Option<String>,
     xml: String,
     final_url: Url,
@@ -264,6 +266,13 @@ impl Engine {
     }
 
     fn refresh_feed(&self, source: &FeedConfig) -> Result<()> {
+        let next = self.prepare_refresh(source)?;
+        self.save(&next)?;
+        *self.state.lock().map_err(|_| Error::Storage)? = next;
+        Ok(())
+    }
+
+    fn prepare_refresh(&self, source: &FeedConfig) -> Result<State> {
         let source_url = Url::parse(&source.url).map_err(|_| Error::Config)?;
         let mut bytes = Vec::new();
         let receipt = self.download.download(
@@ -345,6 +354,7 @@ impl Engine {
         next.feeds.insert(
             source.id.clone(),
             Snapshot {
+                updated: Some(now),
                 source_url: Some(source.url.clone()),
                 xml,
                 final_url: receipt.final_url,
@@ -352,12 +362,12 @@ impl Engine {
             },
         );
         // The index is bounded independently of the disposable byte cache.
-        if next.versions.len() > 5000 {
+        if next.versions.len() > 5000
+            || serde_json::to_vec(&next).map_err(|_| Error::Storage)?.len() > 16 * 1024 * 1024
+        {
             return Err(Error::Storage);
         }
-        self.save(&next)?;
-        *self.state.lock().map_err(|_| Error::Storage)? = next;
-        Ok(())
+        Ok(next)
     }
 
     pub fn prefetch(&self) -> Result<usize> {

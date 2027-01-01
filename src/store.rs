@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(test)]
+mod tests;
+
 const FORMAT: &[u8] = b"soundskip disposable audio cache 1\n";
 const MAX_RECORDS: usize = 16_384;
 const MAX_METADATA: u64 = 4096;
@@ -146,6 +149,29 @@ impl Store {
             }
         }
         Ok(store)
+    }
+
+    /// Requires exclusive ownership, including no outstanding artifact leases.
+    pub(crate) fn with_limits(
+        &mut self,
+        max_bytes: u64,
+        max_age: Duration,
+        commit: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if max_bytes == 0 || max_age.is_zero() {
+            return Err(Error::InvalidConfiguration);
+        }
+        let inner = Arc::get_mut(&mut self.inner).ok_or(Error::Unavailable)?;
+        let previous = (inner.max_bytes, inner.max_age);
+        inner.max_bytes = max_bytes;
+        inner.max_age = max_age;
+        // Evicted cache objects are disposable even when the config commit fails.
+        let result = self.prune().and_then(|()| commit());
+        if result.is_err() {
+            let inner = Arc::get_mut(&mut self.inner).ok_or(Error::Unavailable)?;
+            (inner.max_bytes, inner.max_age) = previous;
+        }
+        result
     }
 
     pub fn get(&self, id: &str) -> Result<Option<Artifact>, Error> {

@@ -15,12 +15,44 @@ Keep the manifest private. It contains local listening history and paths. Use
 trusted files that the local operator obtained independently; do not accept
 manifests from feeds, community responses, or untrusted users.
 
+## Temporary storage
+
+Set `TMPDIR` on Unix to an existing private, writable directory on a disk-backed
+filesystem before running the CLI. Other platforms use their native temporary
+directory selection. The command creates a private subdirectory and bounded
+anonymous snapshot files there; it never falls back to another location after a
+scratch failure. The library's `suggest_in(json, scratch)` accepts an explicit
+scratch directory. `suggest(json)` uses the platform temporary directory.
+
+The default Compose `/tmp` is a 64 MiB memory filesystem, smaller than the 256 MiB
+per-input limit. For container alternate commands, select scratch on the existing
+private disk volume. After following [Docker setup](deploy.md#docker-setup), run:
+
+```sh
+sudo install -d -m 0700 -o 65532 -g 65532 \
+  "${SOUNDSKIP_PRIVATE_DIR:?Set the existing absolute private directory}/alternate-scratch"
+docker compose run --rm --no-deps -e TMPDIR=/private/alternate-scratch \
+  proxy alternates --manifest /private/alternates.json
+```
+
+Use the same private mount and mapped ownership as the deployment. Place the
+manifest and recordings there with access restricted to the container user; their
+manifest paths must use container paths such as `/private/original.wav`. Setting
+host `TMPDIR` alone does not pass it into the container. Keep the bounded `/tmp`
+mount and the read-only root filesystem unchanged. Reserve at least 256 MiB free
+for the one live snapshot, plus space for the operator's inputs and other private
+state. Full or unwritable scratch produces a sanitized error and no suggestion.
+
 ## Manifest
 
 Use absolute local paths to complete WAV or MP3 files with lowercase `.wav` or
-`.mp3` extensions. Supply the SHA-256 of each complete file's bytes, including the
-original. The command copies each file into a private temporary snapshot, checks
-its digest, and decodes that snapshot. File replacements cannot change the bytes
+`.mp3` extensions. The actual format must match the extension: PCM or float WAV,
+or raw MPEG Layer III frames with optional ID3v2 headers and an ID3v1 trailer.
+Free-format MP3 and other metadata trailers are unsupported. Renaming an MP4/M4A,
+AAC, MPEG Layer II, or other input does not make it acceptable. Supply the SHA-256
+of each complete file's bytes, including the original. The command copies each
+file into a private temporary snapshot, checks its digest, and decodes that
+snapshot. File replacements cannot change the bytes
 being matched after verification. Temporary snapshots are discarded on completion
 or error.
 
@@ -140,9 +172,11 @@ context. Symlink inputs and non-regular files are rejected. Standard input is
 available only for the manifest, never for audio. Errors omit paths and decoder
 details.
 
-`tests/alternates.rs` uses seeded synthetic noise in real WAV containers and an
-FFmpeg-generated MP3. It checks different-duration known alternatives, digest
-changes, duplicate source aliases, unknown replacements, local editorial changes,
+`tests/alternates.rs` uses seeded synthetic noise in real WAV containers,
+FFmpeg-generated MP3s, and unsupported-format controls. It checks disk-backed
+snapshots larger than 64 MiB, scratch cleanup and failure, format disguises,
+different-duration known alternatives, digest changes, duplicate source aliases,
+unknown replacements, local editorial changes,
 whole-recording repetition, unknown residual insertion, removed fills, truncation,
 strict schema validation, and CLI argument parsing. FFmpeg with `libmp3lame` is a
 test requirement, not a runtime dependency of this command.

@@ -152,6 +152,12 @@ fn read_manifest(reader: impl Read) -> Result<Vec<u8>, Error> {
 
 /// Reads trusted local files only; returns no cuts, approvals, or playback authorization.
 pub fn suggest(json: &[u8]) -> Result<Suggestion, Error> {
+    suggest_in(json, std::env::temp_dir())
+}
+
+/// Uses a private temporary directory inside an existing caller-selected scratch directory.
+/// The CLI selects scratch through the platform temporary-directory environment (TMPDIR on Unix).
+pub fn suggest_in(json: &[u8], scratch: impl AsRef<Path>) -> Result<Suggestion, Error> {
     if json.len() as u64 > MAX_MANIFEST_BYTES {
         return Err(Error::Limit);
     }
@@ -187,12 +193,16 @@ pub fn suggest(json: &[u8]) -> Result<Suggestion, Error> {
         }
     }
     validate_input(&manifest.original)?;
+    let scratch = tempfile::Builder::new()
+        .prefix("soundskip-alternates-")
+        .tempdir_in(scratch)
+        .map_err(|_| Error::Input)?;
     let mut total_bytes = 0;
     let mut sources = BTreeMap::new();
     let mut references = Vec::new();
     let mut duplicates = 0;
     for reference in &manifest.references {
-        let snapshot = snapshot(&reference.audio, &mut total_bytes)?;
+        let snapshot = snapshot(&reference.audio, &mut total_bytes, scratch.path())?;
         let marks = (reference.start_sample, reference.end_sample);
         if let Some(previous) = sources.insert(&reference.audio.sha256, marks) {
             if previous != marks {
@@ -220,9 +230,10 @@ pub fn suggest(json: &[u8]) -> Result<Suggestion, Error> {
     ])
     .map_err(|_| Error::Matching)?;
     let mut scanner = profile.scanner().map_err(|_| Error::Matching)?;
-    fingerprint(snapshot(&manifest.original, &mut total_bytes)?, |chunk| {
-        scanner.push(chunk).map_err(|_| Error::Matching)
-    })?;
+    fingerprint(
+        snapshot(&manifest.original, &mut total_bytes, scratch.path())?,
+        |chunk| scanner.push(chunk).map_err(|_| Error::Matching),
+    )?;
     let verification = scanner.finish().map_err(|_| Error::Matching)?;
     let decision = verification
         .decisions
@@ -328,13 +339,13 @@ struct Snapshot {
     extension: &'static str,
 }
 
-fn snapshot(input: &Input, total_bytes: &mut u64) -> Result<Snapshot, Error> {
+fn snapshot(input: &Input, total_bytes: &mut u64, scratch: &Path) -> Result<Snapshot, Error> {
     let mut source = open_regular(&input.path)?;
     if source.metadata().map_err(|_| Error::Input)?.len() > MAX_FILE_BYTES {
         return Err(Error::Limit);
     }
     // Decode exactly the bytes hashed, even if the caller replaces the original path.
-    let mut file = tempfile::tempfile().map_err(|_| Error::Input)?;
+    let mut file = tempfile::tempfile_in(scratch).map_err(|_| Error::Input)?;
     let mut digest = Sha256::new();
     let mut bytes = 0;
     let mut buffer = [0; 65_536];
@@ -360,19 +371,125 @@ fn snapshot(input: &Input, total_bytes: &mut u64) -> Result<Snapshot, Error> {
         return Err(Error::Digest);
     }
     file.seek(SeekFrom::Start(0)).map_err(|_| Error::Input)?;
+    let extension = if input
+        .path
+        .extension()
+        .is_some_and(|extension| extension == "wav")
+    {
+        hound::WavReader::new(&mut file).map_err(|_| Error::Audio)?;
+        "wav"
+    } else {
+        validate_mp3(&mut file, bytes)?;
+        "mp3"
+    };
+    file.seek(SeekFrom::Start(0)).map_err(|_| Error::Input)?;
     Ok(Snapshot {
         file,
         bytes,
-        extension: if input
-            .path
-            .extension()
-            .is_some_and(|extension| extension == "wav")
-        {
-            "wav"
-        } else {
-            "mp3"
-        },
+        extension,
     })
+}
+
+fn validate_mp3(file: &mut File, bytes: u64) -> Result<(), Error> {
+    // The SDK exposes no codec identity; its exact MP3 parser rejects the seek
+    // headers needed for verified-duration decoding. Validate raw envelopes here;
+    // the SDK still verifies compressed audio and duration on the unchanged file.
+    let mut offset = 0_u64;
+    loop {
+        let mut header = [0; 10];
+        file.read_exact(&mut header[..4])
+            .map_err(|_| Error::Audio)?;
+        if &header[..3] != b"ID3" {
+            file.seek(SeekFrom::Start(offset))
+                .map_err(|_| Error::Input)?;
+            break;
+        }
+        file.read_exact(&mut header[4..])
+            .map_err(|_| Error::Audio)?;
+        let allowed_flags = match header[3] {
+            2 => 0xc0,
+            3 => 0xe0,
+            4 => 0xf0,
+            _ => return Err(Error::Audio),
+        };
+        if header[4] == 0xff
+            || header[5] & !allowed_flags != 0
+            || header[6..].iter().any(|byte| byte & 0x80 != 0)
+        {
+            return Err(Error::Audio);
+        }
+        let size = header[6..]
+            .iter()
+            .fold(0_u64, |size, byte| (size << 7) | u64::from(*byte));
+        let footer = header[3] == 4 && header[5] & 0x10 != 0;
+        offset += 10 + size + if footer { 10 } else { 0 };
+        if offset > soundskip::mp3::MAX_METADATA_BYTES as u64 || offset + 4 > bytes {
+            return Err(Error::Audio);
+        }
+        if footer {
+            file.seek(SeekFrom::Start(offset - 10))
+                .map_err(|_| Error::Input)?;
+            let mut tail = [0; 10];
+            file.read_exact(&mut tail).map_err(|_| Error::Audio)?;
+            if &tail[..3] != b"3DI" || tail[3..] != header[3..] {
+                return Err(Error::Audio);
+            }
+        } else {
+            file.seek(SeekFrom::Start(offset))
+                .map_err(|_| Error::Input)?;
+        }
+    }
+    let mut frames = 0;
+    while offset < bytes {
+        let mut header = [0; 4];
+        file.read_exact(&mut header).map_err(|_| Error::Audio)?;
+        if frames > 0 && bytes - offset == 128 && &header[..3] == b"TAG" {
+            return Ok(());
+        }
+        let version = (header[1] >> 3) & 3;
+        let layer = (header[1] >> 1) & 3;
+        let bitrate = (header[2] >> 4) as usize;
+        let rate = ((header[2] >> 2) & 3) as usize;
+        if header[0] != 0xff
+            || header[1] & 0xe0 != 0xe0
+            || version == 1
+            || layer != 1
+            || !(1..15).contains(&bitrate)
+            || rate == 3
+            || header[3] & 3 == 2
+        {
+            return Err(Error::Audio);
+        }
+        let (bitrates, coefficient, divisor) = if version == 3 {
+            (
+                [
+                    0_u64, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+                ],
+                144_000,
+                1,
+            )
+        } else {
+            (
+                [
+                    0_u64, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160,
+                ],
+                72_000,
+                if version == 2 { 2 } else { 4 },
+            )
+        };
+        let sample_rate = [44_100, 48_000, 32_000][rate] / divisor;
+        offset += coefficient * bitrates[bitrate] / sample_rate + u64::from((header[2] >> 1) & 1);
+        if offset > bytes {
+            return Err(Error::Audio);
+        }
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|_| Error::Input)?;
+        frames += 1;
+    }
+    if frames == 0 {
+        return Err(Error::Audio);
+    }
+    Ok(())
 }
 
 fn fingerprint(

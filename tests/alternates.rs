@@ -1,4 +1,9 @@
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    io::{Read, Seek, SeekFrom, Write},
+    path::Path,
+    process::Command,
+};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -45,7 +50,18 @@ fn wav(path: &Path, samples: &[i16]) {
 }
 
 fn input(path: &Path) -> Value {
-    let digest: String = Sha256::digest(fs::read(path).unwrap())
+    let mut file = fs::File::open(path).unwrap();
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 65_536];
+    loop {
+        let count = file.read(&mut buffer).unwrap();
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+    }
+    let digest: String = hash
+        .finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
@@ -313,6 +329,12 @@ fn real_mp3_uses_sdk_decoded_sample_clock_and_rejects_truncation() {
     let candidate = out.candidate.unwrap();
     assert_eq!(candidate.start_sample, START as u64);
     assert_eq!(candidate.end_sample, END as u64);
+    let disguised = dir.path().join("mp3-disguised.wav");
+    fs::copy(&mp3, &disguised).unwrap();
+    assert!(matches!(
+        suggest(&manifest(&a, vec![reference(&disguised, "fill-a", END)])),
+        Err(Error::Audio)
+    ));
     let unverified = dir.path().join("unverified.mp3");
     let output = Command::new("ffmpeg")
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
@@ -341,6 +363,153 @@ fn real_mp3_uses_sdk_decoded_sample_clock_and_rejects_truncation() {
         suggest(&manifest(&mp3, vec![reference(&a, "fill-a", END)])),
         Err(Error::Audio)
     ));
+}
+
+#[test]
+fn mpeg_versions_and_frame_rates_remain_supported_with_real_sdk_decoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.wav");
+    wav(&source, &noise(123, 96_000));
+    for rate in [8000, 22050, 32000, 48000] {
+        let mp3 = dir.path().join(format!("source-{rate}.mp3"));
+        let output = Command::new("ffmpeg")
+            .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+            .arg(&source)
+            .args([
+                "-ar",
+                &rate.to_string(),
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "32k",
+                "-write_xing",
+                "1",
+            ])
+            .arg(&mp3)
+            .output()
+            .expect("FFmpeg with libmp3lame is required for MPEG version controls");
+        assert!(output.status.success(), "synthetic MP3 encoding failed");
+        let out = suggest(&manifest(&mp3, vec![reference(&mp3, "fill-a", END)])).unwrap();
+        assert_eq!(out.level, Level::ReviewOnly);
+        assert!(out.total_samples >= 96_000);
+    }
+}
+
+#[test]
+fn actual_formats_must_match_extensions_for_originals_and_references() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.wav");
+    wav(&source, &noise(123, 96_000));
+    let mut unsupported = vec![source.clone()];
+    for (extension, codec) in [
+        ("m4a", "aac"),
+        ("aac", "aac"),
+        ("mp2", "mp2"),
+        ("flac", "flac"),
+    ] {
+        let encoded = dir.path().join(format!("encoded.{extension}"));
+        let output = Command::new("ffmpeg")
+            .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+            .arg(&source)
+            .args(["-ar", "44100", "-c:a", codec])
+            .arg(&encoded)
+            .output()
+            .expect("FFmpeg is required for synthetic format controls");
+        assert!(output.status.success(), "synthetic format encoding failed");
+        unsupported.push(encoded);
+    }
+    let prefixed = dir.path().join("prefixed.m4a");
+    let mut bytes = vec![0; 417];
+    bytes[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0]);
+    bytes.extend(fs::read(&unsupported[1]).unwrap());
+    fs::write(&prefixed, bytes).unwrap();
+    unsupported.push(prefixed);
+    for encoded in unsupported {
+        for extension in ["wav", "mp3"] {
+            if encoded == source && extension == "wav" {
+                continue;
+            }
+            let disguised = dir.path().join(format!("private-disguised.{extension}"));
+            fs::copy(&encoded, &disguised).unwrap();
+            for value in [
+                manifest(&disguised, vec![reference(&source, "fill-a", END)]),
+                manifest(&source, vec![reference(&disguised, "fill-a", END)]),
+            ] {
+                let error = suggest(&value)
+                    .err()
+                    .expect("disguised format was accepted");
+                assert!(matches!(error, Error::Audio));
+                assert!(!format!("{error:?} {error}").contains("private-disguised"));
+            }
+        }
+    }
+}
+
+#[test]
+fn malformed_or_excessive_id3_metadata_fails_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.wav");
+    wav(&source, &noise(123, 96_000));
+    let bad = dir.path().join("bad.mp3");
+    for bytes in [
+        b"ID3".as_slice(),
+        b"ID3\x05\0\0\0\0\0\0",
+        b"ID3\x04\0\0\x80\0\0\0",
+        b"ID3\x04\0\0\x7f\x7f\x7f\x7f",
+        b"ID3\x04\0\x10\0\0\0\0not-footer",
+        b"ID3\x04\0\0\0\0\0\0\xff\xfd\x90\0",
+    ] {
+        fs::write(&bad, bytes).unwrap();
+        assert!(matches!(
+            suggest(&manifest(&bad, vec![reference(&source, "fill-a", END)])),
+            Err(Error::Audio)
+        ));
+    }
+}
+
+#[test]
+fn explicit_disk_scratch_handles_large_snapshot_and_cleans_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = dir.path().join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let source = dir.path().join("large.wav");
+    wav(&source, &noise(123, 96_000));
+    // Ignored container bytes exercise snapshot storage without hours of decoding.
+    let mut file = fs::OpenOptions::new().write(true).open(&source).unwrap();
+    let length = file.seek(SeekFrom::End(0)).unwrap();
+    let padding = 65 * 1024 * 1024_u32;
+    file.write_all(b"JUNK").unwrap();
+    file.write_all(&padding.to_le_bytes()).unwrap();
+    let length = length + 8 + u64::from(padding);
+    file.set_len(length).unwrap();
+    file.seek(SeekFrom::Start(4)).unwrap();
+    file.write_all(&((length - 8) as u32).to_le_bytes())
+        .unwrap();
+    drop(file);
+    assert!(length > 64 * 1024 * 1024);
+    let value = manifest(&source, vec![reference(&source, "fill-a", END)]);
+    let json = serde_json::to_vec(&value).unwrap();
+    let out = alternates::suggest_in(&json, &scratch).unwrap();
+    assert_eq!(out.level, Level::ReviewOnly);
+    assert_eq!(out.total_samples, 96_000);
+    assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+
+    let mut bad_digest = value;
+    bad_digest["references"][0]["audio"]["sha256"] = json!("0".repeat(64));
+    assert!(matches!(
+        alternates::suggest_in(&serde_json::to_vec(&bad_digest).unwrap(), &scratch),
+        Err(Error::Digest)
+    ));
+    assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+    assert!(matches!(
+        alternates::suggest_in(&json, scratch.join("missing-private-scratch")),
+        Err(Error::Input)
+    ));
+    assert!(matches!(
+        alternates::suggest_in(&json, &source),
+        Err(Error::Input)
+    ));
+    assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
 }
 
 #[test]

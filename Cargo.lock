@@ -728,6 +728,7 @@ dependencies = [
  "clap",
  "getrandom 0.4.4",
  "hound",
+ "log",
  "quick-xml",
  "rustls",
  "serde",

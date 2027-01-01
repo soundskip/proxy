@@ -2,6 +2,11 @@ use soundskip_proxy::fetch::{self, Error};
 use url::Url;
 
 #[test]
+fn binary_compiles_out_dependency_logging() {
+    assert_eq!(log::STATIC_MAX_LEVEL, log::LevelFilter::Off);
+}
+
+#[test]
 fn public_api_has_no_private_or_cleartext_fetch_mode() {
     for input in [
         "http://feed.example/private?token=secret",

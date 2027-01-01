@@ -9,6 +9,7 @@ soundskip = { git = "https://github.com/soundskip/sdk.git", rev = "02cb2cd259458
 clap = { version = "4", features = ["derive"] }
 getrandom = "0.4"
 hound = "3.5"
+log = { version = "0.4", features = ["max_level_off", "release_max_level_off"] }
 quick-xml = "0.43"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }

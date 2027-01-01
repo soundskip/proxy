@@ -16,7 +16,7 @@ PLAYWRIGHT_CHANNEL=chrome npm --prefix tests/browser run smoke
 npm --prefix tests/browser run smoke
 ```
 
-No CI files or Cargo dependencies are needed. The package lock uses only the public npm registry. `node_modules/` is ignored.
+Run `npm --prefix tests/browser test` for the library, editor and invited feedback checks plus the smoke test. The focused browser checks use local simulated responses. CI runs the suite with `PLAYWRIGHT_EXECUTABLE_PATH` set to the installed Chrome binary. Without that variable, install Playwright's Chromium as shown above.
 
 For an existing external Playwright installation, skip npm setup and run:
 

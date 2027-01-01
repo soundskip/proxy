@@ -1,6 +1,6 @@
 # Local browser administration
 
-The opt-in `web` command runs private RSS delivery and a local browser editor in one native process. `serve` remains the headless RSS command. This guide covers the browser integration work, not a published release: check `soundskip-proxy --help` for `web` before following it.
+The opt-in `web` command runs private RSS delivery and a local browser editor in one native process. `serve` remains the headless RSS command. If you built an earlier version, check `soundskip-proxy --help` for `web`.
 
 ## Start on your host
 
@@ -43,13 +43,13 @@ Only the [supported WAV and MP3 formats](audio.md) are editable. MP3 needs local
 
 ## Public-only community review
 
-The community screens are a separate integration step. If your build lacks them, use the [existing invitation-only CLI workflow](community.md); configuring a server alone does not enable sending.
+Save a trusted server under **Settings > Community service**. Open the original audio for an explicitly public subscription, then choose **Community markers** from the episode menu. You can also use the [invitation-only CLI workflow](community.md).
 
-In a build with these screens, community review is available only for subscriptions explicitly created as public and a saved, trusted community server. Nothing contacts that server until you request it. A manual lookup first explains that it sends the public episode key to the displayed server. Evidence is for inspection only: it never selects a cut or converts evidence clocks into an approval.
+A lookup sends the public episode key to the displayed server only when you request it. Matching boundaries do not verify the audio between them. A result never selects or approves a cut.
 
-Load an existing plain invitation token file with **Add invitation** in service settings. The credential stays in page memory, scoped to that service, and is forgotten on settings changes or reload. There is no signup or public intake.
+Load an existing plain invitation token file with **Add invitation** in service settings. The credential stays in page memory, scoped to that service, and is forgotten when you change the service or reload. There is no signup or public intake.
 
-Prepare a submission only from a manually selected supported PCM WAV interval; browser MP3 contributions are unsupported. Votes and reports require an observation ID whose association you have independently verified. Review the exact outgoing JSON and destination before sending. Each review requires explicit confirmation that the material is public, you hold an invitation, and you have contribution rights. Preparation sends nothing; only confirmed send attaches the service-scoped invitation credential. No audio, feed credentials, publisher URLs, local paths, listening history, or original-byte digest is sent to the community server.
+Prepare a submission only from a manually selected supported PCM WAV interval; use the CLI for encoded-clock MP3 marks. Votes and reports require an observation ID whose association you have independently verified. Review the exact outgoing JSON and destination before sending. Each review requires explicit confirmation that the material is public, you hold an invitation, and you have contribution rights. Preparation sends nothing; only confirmed send attaches the service-scoped invitation credential. No audio, feed credentials, publisher URLs, local paths, listening history, or original-byte digest is sent to the community server.
 
 After an uncertain result, retry only the same reviewed operation explicitly in the same session. There is no automatic retry or persistent pending browser operation. A changed destination, original, or selection requires review again. Acceptance does not authorize a local cut or promise published coverage. Keep local edit approval separate.
 

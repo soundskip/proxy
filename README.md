@@ -56,6 +56,7 @@ Stop `serve` with Ctrl-C before running any administration command against the s
 - [Operating guide](docs/operations.md): inspect episodes, rotate or revoke a URL, recover failures, back up, restore, and delete local data.
 - [Review and approve edits](docs/core.md#administration): preview the original, verify exact digest and clock, listen to edited joins, then explicitly approve. Restoration publishes an intact-original version without rewriting old URLs.
 - [Audio formats and limits](docs/audio.md): supported WAV and MP3 clocks, lossy reencoding, and processing bounds.
+- [Compare known ad fills offline](docs/alternates.md): review suggestions against local reference recordings. Sample positions use the SDK decoder clock, not the editing clock.
 - [Community review](docs/community.md): public-source lookups and separately reviewed, invitation-only writes. A match never authorizes a cut.
 
 Publisher metadata is preserved, not anonymized. After edits, chapters, transcripts, and duration metadata still refer to the original timeline. This proxy does not provide general ad classification or promise coverage.

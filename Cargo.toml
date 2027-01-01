@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-soundskip = { git = "https://github.com/soundskip/sdk.git", rev = "02cb2cd259458910f30ecbbd4ad55eead43167a7", features = ["player", "http"] }
+soundskip = { git = "https://github.com/soundskip/sdk.git", rev = "6ba5bbbc936be1a8533a9b4839a6603db480dcbf", features = ["player", "http"] }
 clap = { version = "4", features = ["derive"] }
 getrandom = "0.4"
 hound = "3.5"

@@ -1,5 +1,6 @@
 //! Local RSS processing for self-hosted Soundskip clients.
 
+pub mod alternates;
 pub mod audio;
 pub mod community;
 pub mod config;

@@ -343,7 +343,9 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3) {
     viewSize = Math.min(duration, Number(zoom.value));
     setView(center - viewSize / 2);
   });
-  zoomLabel.append(zoom);
+  const zoomIcon = svg('svg', { viewBox: '0 0 24 24', width: 20, height: 20, 'aria-hidden': 'true', class: 'editor-zoom-icon' });
+  zoomIcon.append(svg('circle', { cx: 10, cy: 10, r: 7 }), svg('path', { d: 'M15 15l6 6' }));
+  zoomLabel.append(zoomIcon, zoom);
   toolbar.append(playButton, timeLabel, overview, durationLabel, zoomLabel);
   const previewToolbar = element('div', 'editor-preview-toolbar');
   const previewTitle = element('h2', 'editor-preview-title', 'Preview cut');
@@ -356,6 +358,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3) {
   const shade = svg('rect', { class: 'editor-selection', y: 0, height: 190 });
   const peaks = svg('path', { class: 'editor-peaks' });
   const selectedPeaks = svg('path', { class: 'editor-selected-peaks' });
+  const waveTicks = svg('path', { class: 'editor-wave-ticks', 'aria-hidden': 'true' });
   const playhead = svg('path', { class: 'editor-playhead' });
   const boundaryLayer = svg('g');
   const seek = svg('rect', { x: 0, y: 54, width: 1024, height: 136, fill: 'transparent', tabindex: 0, role: 'slider', 'aria-label': 'Original audio playhead', 'aria-valuemin': 0 });
@@ -369,7 +372,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3) {
     seekTo(position);
     if (cursor < viewStart || cursor > viewStart + viewSize) setView(cursor - viewSize / 2);
   });
-  wave.append(waveTitle, shade, peaks, selectedPeaks, seek, playhead, boundaryLayer);
+  wave.append(waveTitle, shade, peaks, selectedPeaks, waveTicks, seek, playhead, boundaryLayer);
   const axis = element('div', 'editor-axis');
   for (let i = 0; i < 5; i++) axis.append(element('span'));
   const precision = element('form', 'editor-precision');
@@ -500,6 +503,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3) {
   function drawWave() {
     if (mode !== 'editing') return;
     syncPlot();
+    waveTicks.setAttribute('d', Array.from({ length: 25 }, (_, index) => `M${index / 24 * plotWidth},190v-${index % 6 ? 6 : 11}`).join(''));
     peaks.setAttribute('d', peakPath(wavePeaks));
     const focused = boundaryLayer.contains(document.activeElement) ? document.activeElement.getAttribute('data-focus') : null;
     boundaryLayer.replaceChildren();
@@ -643,6 +647,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3) {
   function renderEditor() {
     cancelWork();
     mode = 'editing';
+    playButton.setAttribute('aria-label', 'Play original audio');
     clearError();
     previewToolbar.replaceChildren();
     toolbar.prepend(playButton);
@@ -693,6 +698,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3) {
   listenHint.setAttribute('role', 'status');
   function renderPreview() {
     mode = 'preview';
+    playButton.setAttribute('aria-label', 'Play join preview');
     waveController?.abort();
     waveGeneration++;
     precision.hidden = true;
@@ -732,6 +738,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3) {
   }
   function drawPreviewWave() {
     syncPlot();
+    waveTicks.setAttribute('d', '');
     peaks.setAttribute('d', peakPath(previewInfo.peaks));
     const total = previewInfo.before_ms + previewInfo.after_ms;
     const x = total ? previewInfo.before_ms / total * plotWidth : 0;

@@ -5,6 +5,8 @@ import { readFile, mkdir } from 'node:fs/promises';
 // The browser dependency is supplied by the developer, not shipped with the UI.
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = new URL('../src/web/', import.meta.url);
+const sharedDirectory = process.env.EDITOR_SHARED_DIR;
+const fromShared = path => readFile(`${sharedDirectory}/${path}`);
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || undefined,
   headless: true,
@@ -33,9 +35,10 @@ const server = createServer(async (request, response) => {
     if (request.url === '/') {
       content = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/common.css"><link rel="stylesheet" href="/editor.css"></head><body><main></main><script type="module" src="/fixture.js"></script></body></html>';
       mime = 'text/html';
-    } else if (request.url === '/shared.js') content = shared;
+    } else if (request.url === '/shared.js') content = sharedDirectory ? await fromShared('shared.js') : shared;
     else if (request.url === '/fixture.js') content = fixture;
-    else if (request.url === '/common.css') { content = common; mime = 'text/css'; }
+    else if (request.url === '/common.css') { content = sharedDirectory ? await fromShared('common.css') : common; mime = 'text/css'; }
+    else if (sharedDirectory && ['/dm.woff2', '/fraunces.woff2'].includes(request.url)) { content = await fromShared(request.url.slice(1)); mime = 'font/woff2'; }
     else if (request.url === '/editor.css') { content = await readFile(new URL('editor.css', base)); mime = 'text/css'; }
     else if (request.url === '/editor.js') content = await readFile(new URL('editor.js', base));
     else { response.writeHead(404); response.end(); return; }
@@ -71,7 +74,8 @@ async function test(name, run, options = {}) {
     calls.push({ name, ...payload });
     try {
       if (state[`${name}Delay`]) await delay(state[`${name}Delay`]);
-      if (state.fail?.[name]) { await route.fulfill({ status: 409, body: state.fail[name] }); return; }
+      if (name === 'cover') { await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'No artwork.' }) }); return; }
+      if (state.fail?.[name]) { await route.fulfill({ status: 409, contentType: 'application/json', body: sharedDirectory ? JSON.stringify({ error: state.fail[name] }) : state.fail[name] }); return; }
       let result = {};
       if (name === 'open') result = { session: 'session', duration_ms: state.duration, clock: state.clock || 'decoded', edited: state.edited, cut: state.cut };
       if (name === 'wave') {
@@ -92,7 +96,7 @@ async function test(name, run, options = {}) {
     } catch (error) { if (!/closed|intercepted|Invalid Interception/.test(error.message)) errors.push(error.message); }
   });
   try {
-    await page.goto(origin);
+    await page.goto(`${origin}/#${'a'.repeat(64)}`);
     await page.waitForFunction(() => window.mount);
     await run({ page, calls, state });
     assert.deepEqual(errors, []);
@@ -125,6 +129,7 @@ try {
     await page.evaluate(() => window.mount());
     const handle = page.getByRole('slider', { name: 'Cut start', exact: true });
     await handle.waitFor();
+    assert.equal(await page.locator('.editor-current').textContent(), '1:12:08');
     await page.getByRole('combobox', { name: 'Waveform zoom' }).selectOption('30000');
     await page.getByRole('button', { name: /End timestamp.*outside visible/ }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.drafts.get('v1')), { start_ms: 4334200, end_ms: 4382600 });
@@ -182,6 +187,11 @@ try {
     const approve = page.getByRole('button', { name: 'Approve locally', exact: true });
     await approve.waitFor();
     assert.equal(await approve.isDisabled(), true);
+    await page.getByRole('button', { name: 'Play join preview', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Edit cut', exact: true }).click();
+    await page.getByRole('button', { name: 'Play original audio', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Preview cut', exact: true }).click();
+    await approve.waitFor();
     await page.getByRole('button', { name: 'Replay preview', exact: true }).click();
     await page.getByRole('button', { name: 'Pause audio', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Pause audio', exact: true }).click();

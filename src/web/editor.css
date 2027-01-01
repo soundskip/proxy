@@ -23,19 +23,21 @@
 .editor-current, .editor-duration, .editor-axis, .editor-boundary-label, .editor-join-label { font-variant-numeric: tabular-nums; }
 .editor-current { min-width: 67px; }
 .editor-duration { color: var(--slate); white-space: nowrap; margin-left: 2px; }
-.editor-overview { flex: 1; min-width: 32px; height: 30px; margin: 0 2px 0 14px; appearance: none; background: transparent; cursor: ew-resize; }
+.editor-overview { --editor-thumb-grip: inset 0 5px 0 var(--blue), inset 0 -5px 0 var(--blue), inset 11px 0 0 var(--blue), inset 12px 0 0 var(--panel), inset 15px 0 0 var(--blue), inset 16px 0 0 var(--panel), inset 19px 0 0 var(--blue), inset 20px 0 0 var(--panel); flex: 1; min-width: 32px; height: 30px; margin: 0 2px 0 14px; appearance: none; background: transparent; cursor: ew-resize; }
 .editor-overview::-webkit-slider-runnable-track { height: 4px; background: var(--blue); border-radius: 4px; }
 .editor-overview::-moz-range-track { height: 4px; background: var(--blue); border-radius: 4px; }
-.editor-overview::-webkit-slider-thumb { appearance: none; width: 32px; height: 20px; margin-top: -8px; border: 0; border-radius: 5px; background: var(--blue); }
-.editor-overview::-moz-range-thumb { width: 32px; height: 20px; border: 0; border-radius: 5px; background: var(--blue); }
-.editor-zoom { border-left: 1px solid var(--line); margin-left: 14px; padding-left: 16px; }
-.editor-zoom select { color: var(--ink); background: var(--bg); border: 0; padding: 4px; min-width: 115px; cursor: pointer; }
+.editor-overview::-webkit-slider-thumb { appearance: none; width: 32px; height: 20px; margin-top: -8px; border: 0; border-radius: 5px; background: var(--blue); box-shadow: var(--editor-thumb-grip); }
+.editor-overview::-moz-range-thumb { width: 32px; height: 20px; border: 0; border-radius: 5px; background: var(--blue); box-shadow: var(--editor-thumb-grip); }
+.editor-zoom { display: flex; align-items: center; gap: 8px; border-left: 1px solid var(--line); margin-left: 14px; padding-left: 16px; }
+.editor-zoom-icon { fill: none; stroke: var(--slate); stroke-width: 1.2; flex-shrink: 0; }
+.editor-zoom select { color: var(--ink); background: var(--bg); border: 0; padding: 4px; min-width: 86px; cursor: pointer; }
 .editor-draft-label { display: none; }
 .editor-wave-area { position: relative; }
 .editor-wave { display: block; width: 100%; height: 188px; overflow: hidden; border: 1px solid #34495B; border-radius: 5px; background: var(--panel); touch-action: none; user-select: none; }
 .editor-peaks, .editor-selected-peaks { fill: none; stroke: var(--blue); stroke-width: 1.8; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .editor-selected-peaks { stroke: var(--sand); }
 .editor-selection { fill: var(--sand); fill-opacity: .18; pointer-events: none; }
+.editor-wave-ticks { fill: none; stroke: var(--blue); stroke-opacity: .5; stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
 .editor-playhead { fill: var(--ink); stroke: var(--ink); stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
 .editor-boundary { cursor: ew-resize; }
 .editor-boundary line, .editor-join-line { stroke: var(--sand); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
@@ -88,7 +90,7 @@
   .editor .editor-play { width: 44px; height: 44px; }
   .editor-current { min-width: 0; }
   .editor-zoom { grid-column: 3; grid-row: 1; border: 0; padding: 0; margin: 0; }
-  .editor-zoom select { min-width: 100px; }
+  .editor-zoom select { min-width: 78px; }
   .editor-overview { grid-column: 1 / -1; grid-row: 2; width: 100%; margin: -6px 0; }
   .editor-duration { grid-column: 3; grid-row: 3; justify-self: end; font-size: 14px; margin-top: -12px; }
   .editor-wave { height: 220px; }

@@ -2,3 +2,4 @@
 
 pub mod audio;
 pub mod feed;
+pub mod fetch;

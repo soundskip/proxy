@@ -68,6 +68,38 @@ pub fn download(
     )
 }
 
+pub(crate) fn artwork(url: &Url) -> Result<(&'static str, Vec<u8>), Error> {
+    struct Direct;
+    impl Http for Direct {
+        fn get(
+            &self,
+            url: &Url,
+            _: Option<&HeaderValue>,
+            remaining: Duration,
+        ) -> Result<Response, Error> {
+            let response = UreqHttp(PublicResolver).get(url, None, remaining)?;
+            if response.status != 200 {
+                return Err(Error::Response);
+            }
+            Ok(response)
+        }
+    }
+    let mut data = Vec::new();
+    let receipt = download_via(
+        &Direct,
+        url,
+        None,
+        1024 * 1024,
+        &mut data,
+        Instant::now() + IO_TIMEOUT,
+    )?;
+    match receipt.mime.as_deref() {
+        Some("image/png") if data.starts_with(b"\x89PNG\r\n\x1a\n") => Ok(("image/png", data)),
+        Some("image/jpeg") if data.starts_with(b"\xff\xd8\xff") => Ok(("image/jpeg", data)),
+        _ => Err(Error::Response),
+    }
+}
+
 struct Response {
     status: u16,
     headers: HeaderMap,

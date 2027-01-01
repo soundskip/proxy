@@ -10,3 +10,4 @@ mod http;
 pub mod range;
 pub mod service;
 pub mod store;
+pub mod web;

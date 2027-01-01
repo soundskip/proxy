@@ -1,6 +1,6 @@
 use clap::{Args, Parser, Subcommand};
 use serde::Deserialize;
-use soundskip_proxy::{alternates, community, config, service};
+use soundskip_proxy::{alternates, community, config, service, web};
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Parser)]
@@ -20,6 +20,14 @@ enum Command {
     Init(Location),
     /// Serve private capability URLs; administration stays on the local CLI.
     Serve(Location),
+    /// Serve RSS and print a private link to the local browser editor.
+    Web {
+        #[command(flatten)]
+        location: Location,
+        /// Loopback editor port. The default selects an available port.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+    },
     /// Manage subscriptions while the service is stopped.
     Feed {
         #[command(subcommand)]
@@ -235,6 +243,9 @@ fn run(command: Command) -> Result<(), String> {
             Ok(())
         }
         Command::Serve(location) => service::serve(open(&location)?).map_err(|e| e.to_string()),
+        Command::Web { location, port } => {
+            web::serve(location.config, port).map_err(|e| e.to_string())
+        }
         Command::Feed { command } => feed_command(command),
         Command::Refresh(location) => {
             let engine = open(&location)?;

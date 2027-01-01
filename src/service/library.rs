@@ -92,6 +92,7 @@ pub(crate) fn library(engine: &Engine) -> Result<Value, &'static str> {
         "feeds":feeds,
         "cached_bytes":engine.store.size().map_err(|_| STATE)?,
         "max_cache_bytes":engine.config.max_cache_bytes,
+        "max_media_bytes":engine.config.max_media_bytes,
         "max_age_secs":engine.config.max_age_secs,
         "allow_mp3_reencode":engine.config.allow_mp3_reencode,
         "community_server":engine.config.community_server,
@@ -165,14 +166,20 @@ pub(crate) fn change(
             let pending = prepare_config(path, &engine.config, &next)?;
             let state = engine.prepare_refresh(&source).map_err(|_| SOURCE)?;
             verify_config(path, &engine.config)?;
+            // Failed config commits leave an orphan that Engine::open filters out.
+            engine.save(&state).map_err(|_| STATE)?;
             commit_config(pending, path)?;
             engine.config = next;
-            // Config is authoritative. A restart may refresh this new snapshot again.
             *engine.state.get_mut().expect("state checked before commit") = state;
             Ok(json!({"feed":source.id}))
         }
         "settings" => {
             let request: SettingsBody = body(bytes)?;
+            if request.max_cache_bytes < engine.config.max_media_bytes {
+                return Err(
+                    "Cache limit must be at least the maximum media size shown in Storage.",
+                );
+            }
             let mut next = engine.config.clone();
             next.max_cache_bytes = request.max_cache_bytes;
             next.max_age_secs = request.max_age_secs;

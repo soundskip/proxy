@@ -567,9 +567,18 @@ export function mount(root) {
     const form = el('form', 'lib-form lib-storage-form');
     const limit = field(form, 'Cache limit (MiB)', 'number', String(data.max_cache_bytes / 1024 ** 2));
     limit.required = true;
-    limit.min = String(1 / 1024 ** 2);
+    const minimum = data.max_media_bytes / 1024 ** 2;
+    const minimumMessage = `Use at least ${minimum} MiB to fit the configured maximum media file size.`;
+    limit.min = String(minimum);
     limit.max = String(1024 ** 2);
     limit.step = 'any';
+    const help = el('p', 'lib-copy', minimumMessage);
+    help.id = 'lib-cache-minimum';
+    form.append(help);
+    limit.setAttribute('aria-describedby', help.id);
+    limit.addEventListener('input', () => {
+      limit.setCustomValidity(limit.validity.rangeUnderflow ? minimumMessage : '');
+    });
     const age = field(form, 'Maximum age (days)', 'number', String(data.max_age_secs / 86400));
     age.required = true;
     age.min = String(1 / 86400);

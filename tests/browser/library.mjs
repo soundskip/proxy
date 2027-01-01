@@ -33,6 +33,7 @@ function libraryData() {
     ],
     cached_bytes: 384 * 1024 ** 2,
     max_cache_bytes: 1024 ** 3,
+    max_media_bytes: 256 * 1024 ** 2,
     max_age_secs: 7 * 86400,
     allow_mp3_reencode: false,
     community_server: null,
@@ -272,6 +273,40 @@ test('settings: storage, MP3 opt-in, service without community requests', async 
   await ready(page);
   assert.equal(state.data.community_server, null);
   await noOverflow(page);
+});
+
+test('storage validates the exact configured media floor before sending settings', async t => {
+  for (const floor of [256 * 1024 ** 2, 768 * 1024 ** 2 + 13]) await t.test(String(floor), async t => {
+    const data = libraryData();
+    data.max_media_bytes = floor;
+    const { page, state } = await app(t, { data });
+    await ready(page);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Storage/ }).click();
+    const minimum = floor / 1024 ** 2;
+    const limit = page.getByRole('spinbutton', { name: 'Cache limit (MiB)' });
+    assert.equal(Number(await limit.getAttribute('min')), minimum);
+    const help = `Use at least ${minimum} MiB to fit the configured maximum media file size.`;
+    assert.equal(await limit.getAttribute('aria-describedby'), 'lib-cache-minimum');
+    assert.equal(await page.locator('#lib-cache-minimum').innerText(), help);
+    const calls = state.calls.filter(call => call.name === 'settings').length;
+    await limit.fill('128');
+    await page.getByRole('button', { name: 'Save storage' }).click();
+    assert.equal(await limit.evaluate(node => node.validity.rangeUnderflow), true);
+    assert.equal(await limit.evaluate(node => node.validationMessage), help);
+    assert.equal(state.calls.filter(call => call.name === 'settings').length, calls);
+    await limit.fill(String(minimum));
+    assert.equal(await limit.evaluate(node => node.checkValidity()), true);
+    await page.getByRole('button', { name: 'Save storage' }).click();
+    await ready(page);
+    assert.equal(state.data.max_cache_bytes, floor);
+    assert.equal(state.data.max_media_bytes, floor);
+    assert.deepEqual(state.calls.filter(call => call.name === 'settings').at(-1).payload, {
+      max_cache_bytes: floor, max_age_secs: state.data.max_age_secs,
+      allow_mp3_reencode: false, community_server: null,
+    });
+    await noOverflow(page);
+  });
 });
 
 test('phone: podcast list, episodes, add private feed and narrow forms', async t => {

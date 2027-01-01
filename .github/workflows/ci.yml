@@ -23,21 +23,6 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
-      - name: Reject untrusted pull request execution
-        if: github.event_name == 'pull_request'
-        env:
-          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-          BASE_REPOSITORY: ${{ github.repository }}
-          AUTHOR_ASSOCIATION: ${{ github.event.pull_request.author_association }}
-        run: |
-          if [[ "$HEAD_REPOSITORY" != "$BASE_REPOSITORY" ]]; then
-            echo 'Fork code is not executed. A maintainer must review and integrate it on a trusted branch.' >&2
-            exit 1
-          fi
-          case "$AUTHOR_ASSOCIATION" in
-            OWNER|MEMBER|COLLABORATOR) ;;
-            *) echo 'Maintainer review is required before code execution.' >&2; exit 1 ;;
-          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

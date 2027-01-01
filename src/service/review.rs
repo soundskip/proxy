@@ -170,9 +170,7 @@ fn staging(engine: &Engine) -> Result<tempfile::TempDir> {
 }
 
 impl Review {
-    /// The caller serializes this with refresh/configuration changes, including
-    /// Engine replacement, under its exclusive Engine lock.
-    pub(crate) fn call(&mut self, engine: &Engine, name: &str, body: &[u8]) -> Result<Vec<u8>> {
+    pub(crate) fn expire_idle(&mut self) {
         if self
             .active
             .as_ref()
@@ -180,6 +178,11 @@ impl Review {
         {
             self.active = None;
         }
+    }
+
+    /// The caller serializes open, approve and restore with episode selection changes.
+    pub(crate) fn call(&mut self, engine: &Engine, name: &str, body: &[u8]) -> Result<Vec<u8>> {
+        self.expire_idle();
         match name {
             "open" => {
                 let request: Open = parse(body)?;
@@ -905,6 +908,26 @@ mod tests {
         assert_eq!(bytes.len(), 44 + 8000 * 2 * 12);
         // Peak storage is capped at 2048 floats, independent of the episode length.
         // PCM storage is on disk; only the requested <=12s is returned in memory.
+    }
+
+    #[test]
+    fn maintenance_reclaims_abandoned_audio_without_another_request() {
+        let f = fixture();
+        let mut review = Review::default();
+        open(&mut review, &f);
+        let path = review
+            .active
+            .as_ref()
+            .unwrap()
+            ._scratch
+            .path()
+            .to_path_buf();
+        review.expire_idle();
+        assert!(path.exists());
+        review.active.as_mut().unwrap().touched = Instant::now() - IDLE_LIMIT;
+        review.expire_idle();
+        assert!(!path.exists());
+        assert!(review.active.is_none());
     }
 
     #[test]

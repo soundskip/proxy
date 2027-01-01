@@ -168,6 +168,18 @@ impl Runtime {
         }
         let runtime = Arc::clone(self);
         thread::spawn(move || runtime.refresh());
+
+        // A browser can disappear without sending close, even when feeds refresh only daily.
+        let runtime = Arc::clone(self);
+        thread::spawn(move || {
+            loop {
+                thread::park_timeout(Duration::from_secs(60));
+                let Ok(mut review) = runtime.review.lock() else {
+                    break;
+                };
+                review.expire_idle();
+            }
+        });
     }
 }
 

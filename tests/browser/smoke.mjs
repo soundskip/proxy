@@ -86,6 +86,11 @@ async function smoke(name, viewport, mobile) {
     assert.ok(response.headers()['content-security-policy'], 'real server must supply CSP');
     await visible(page.getByRole('navigation', { name: 'Podcasts', exact: true }));
     assert.equal(page.url(), `${server.origin}/`, 'fragment must be removed immediately');
+    const fonts = await page.evaluate(async () => {
+      const faces = await Promise.all([500, 600, 700].map(weight => document.fonts.load(`${weight} 16px "DM Sans"`)));
+      return faces.flat().map(face => face.weight);
+    });
+    assert.deepEqual(fonts, ['500', '600', '700'], 'the proxy must serve all interface weights locally');
     await noOverflow(page);
     await authIsolation(context, server);
 

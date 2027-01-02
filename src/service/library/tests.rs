@@ -146,10 +146,7 @@ fn add_is_private_and_library_exposes_only_display_fields() {
         "audio.wav",
         &f.engine.config.feeds[0].capability,
     ] {
-        assert!(
-            !encoded.contains(secret),
-            "unexpected private field: {secret}"
-        );
+        assert!(!encoded.contains(secret), "unexpected private field");
     }
     assert_eq!(f.fake.calls.lock().unwrap().len(), 1);
     assert_eq!(

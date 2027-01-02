@@ -1,0 +1,13 @@
+{
+  "name": "soundskip-browser-smoke",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test library.mjs community.mjs && node editor.mjs && node smoke.mjs",
+    "smoke": "node smoke.mjs",
+    "validate-fixture": "node fixture.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

@@ -11,6 +11,10 @@ use std::{
 };
 use url::Url;
 
+pub(crate) mod feedback;
+pub(crate) mod library;
+pub(crate) mod review;
+
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
     #[error("private configuration unavailable")]
@@ -64,6 +68,8 @@ struct State {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Snapshot {
+    #[serde(default)]
+    updated: Option<u64>,
     #[serde(default)]
     source_url: Option<String>,
     xml: String,
@@ -254,7 +260,19 @@ impl Engine {
         Ok(refreshed)
     }
 
+    pub(crate) fn refresh_one(&self, source: &FeedConfig) -> Result<()> {
+        let _operation = self.operation.lock().map_err(|_| Error::Storage)?;
+        self.refresh_feed(source)
+    }
+
     fn refresh_feed(&self, source: &FeedConfig) -> Result<()> {
+        let next = self.prepare_refresh(source)?;
+        self.save(&next)?;
+        *self.state.lock().map_err(|_| Error::Storage)? = next;
+        Ok(())
+    }
+
+    fn prepare_refresh(&self, source: &FeedConfig) -> Result<State> {
         let source_url = Url::parse(&source.url).map_err(|_| Error::Config)?;
         let mut bytes = Vec::new();
         let receipt = self.download.download(
@@ -336,6 +354,7 @@ impl Engine {
         next.feeds.insert(
             source.id.clone(),
             Snapshot {
+                updated: Some(now),
                 source_url: Some(source.url.clone()),
                 xml,
                 final_url: receipt.final_url,
@@ -343,12 +362,12 @@ impl Engine {
             },
         );
         // The index is bounded independently of the disposable byte cache.
-        if next.versions.len() > 5000 {
+        if next.versions.len() > 5000
+            || serde_json::to_vec(&next).map_err(|_| Error::Storage)?.len() > 16 * 1024 * 1024
+        {
             return Err(Error::Storage);
         }
-        self.save(&next)?;
-        *self.state.lock().map_err(|_| Error::Storage)? = next;
-        Ok(())
+        Ok(next)
     }
 
     pub fn prefetch(&self) -> Result<usize> {
@@ -872,7 +891,7 @@ fn request_header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
         .map(|h| h.value.as_str())
 }
 
-fn handle(engine: &Engine, request: Request) {
+pub(crate) fn handle(engine: &Engine, request: Request) {
     if request.headers().len() > 64 || request.url().len() > 1024 {
         return text_response(request, 400, "invalid request\n");
     }

@@ -1,0 +1,94 @@
+.community-page {
+  max-width: 80rem;
+  margin: 0 auto;
+  padding: 2.5rem 3rem 1.75rem;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.community-header {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding-bottom: 1.75rem;
+  border-bottom: 1px solid var(--line);
+}
+.community-header .cover { width: 3.375rem; height: 3.375rem; }
+.community-titles { min-width: 0; }
+.community-titles h1 { overflow-wrap: anywhere; }
+.community-titles p { margin-top: .375rem; }
+.community-content { padding-top: 2.25rem; flex: 1; }
+.community-content > h2 { margin-bottom: 1.1rem; }
+.community-content > p { margin-bottom: 1rem; }
+.community-muted { color: var(--slate); font-size: .9375rem; line-height: 1.8; }
+.community-server { overflow-wrap: anywhere; }
+.community-heading { display: flex; justify-content: space-between; gap: 1.5rem; margin-bottom: 1.5rem; }
+.community-range { color: var(--sand); font-size: 1.0625rem; font-variant-numeric: tabular-nums; }
+.community-description { margin-top: 1.75rem; }
+.community-link { color: var(--blue); text-decoration: underline; text-underline-offset: .3rem; }
+.community-page button, .community-invitation button { min-height: 2.75rem; }
+.community-primary {
+  background: var(--paper);
+  color: var(--bg);
+  font-weight: 700;
+  padding: .75rem 1.875rem;
+  border-radius: .875rem;
+  min-height: 2.75rem;
+}
+.community-results { margin-top: 1.75rem; }
+.community-results > * + * { margin-top: 1rem; }
+.community-intervals { list-style: none; padding: 0; }
+.community-intervals li + li { margin-top: .5rem; }
+.community-feedback {
+  border-top: 1px solid var(--line);
+  margin-top: 2rem;
+  padding: 1.75rem 0;
+}
+.community-feedback h3 { font: inherit; margin-bottom: .5rem; }
+.community-action { display: inline-block; vertical-align: top; margin: 1rem 2rem 1rem 0; max-width: 100%; }
+.community-action summary, .community-outgoing summary { cursor: pointer; min-height: 2.75rem; padding-top: .5rem; }
+.community-action-form { display: grid; gap: 1rem; padding: 1rem 0; }
+.community-action-form label { display: grid; gap: .5rem; }
+.community-action-form input, .community-action-form select {
+  background: var(--panel);
+  border: 1px solid var(--dim);
+  border-radius: .375rem;
+  padding: .75rem;
+  min-width: 0;
+  width: 100%;
+}
+.community-outgoing { margin: 1rem 0 1.5rem; }
+.community-outgoing pre {
+  background: var(--rail);
+  padding: 1rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: .875rem;
+  line-height: 1.6;
+}
+.community-permission { border-top: 1px solid var(--line); padding: 1.5rem 0; }
+.community-permission label { display: flex; gap: .75rem; align-items: start; line-height: 1.6; }
+.community-permission input { accent-color: var(--blue); width: 1.125rem; height: 1.125rem; flex: 0 0 auto; margin: .2rem 0 0; }
+.community-permission p { margin: .75rem 0 0 1.875rem; overflow-wrap: anywhere; }
+.community-footer { display: flex; align-items: center; gap: 2rem; border-top: 1px solid var(--line); padding-top: 1.625rem; margin-top: 1rem; }
+.community-footer > p { margin-right: auto; }
+.community-error:empty { display: none; }
+.community-error { color: var(--sand); padding: 1rem 0; line-height: 1.6; }
+.community-success { color: var(--sand); padding: 1.5rem 0; }
+.community-invitation { display: flex; align-items: start; justify-content: space-between; gap: 2rem; padding: 1.75rem 0; border-top: 1px solid var(--line); }
+.community-invitation > div { min-width: 0; }
+.community-invitation p + p { margin-top: .5rem; overflow-wrap: anywhere; }
+.community-invitation button { flex: 0 0 auto; }
+@media (max-width: 40rem) {
+  .community-page { padding: 1.25rem 1rem; }
+  .community-header { gap: .75rem; }
+  .community-header h1 { font-size: 1.25rem; }
+  .community-header .cover { width: 2.75rem; height: 2.75rem; }
+  .community-heading { flex-direction: column; gap: .5rem; }
+  .community-content { padding-top: 1.5rem; }
+  .community-footer { gap: 1rem; flex-wrap: wrap; }
+  .community-footer > p { flex-basis: 100%; }
+  .community-footer .community-primary { margin-left: auto; }
+  .community-invitation { flex-direction: column; gap: .75rem; }
+}

@@ -16,6 +16,8 @@ use std::{
 };
 use thiserror::Error;
 
+pub(crate) mod web;
+
 const MAX_AUDIO: u64 = 128 * 1024 * 1024;
 const MAX_LOCAL_JSON: u64 = 2 * 1024 * 1024;
 

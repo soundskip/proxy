@@ -312,7 +312,7 @@ fn inspect(path: &Path, narrow: bool) -> Result<Pcm, Error> {
     Ok(Pcm { spec, frames })
 }
 
-fn ranges(cuts: &[Cut], frames: u64, rate: u32) -> Result<Vec<(u64, u64)>, Error> {
+pub(crate) fn ranges(cuts: &[Cut], frames: u64, rate: u32) -> Result<Vec<(u64, u64)>, Error> {
     let mut ranges = Vec::with_capacity(cuts.len());
     let mut previous_ms = 0;
     for cut in cuts {

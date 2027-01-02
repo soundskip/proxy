@@ -1,6 +1,6 @@
 # Self-host the proxy
 
-The proxy is a headless, opt-in service for one trusted local administrator. It keeps publisher credentials and downloaded audio on your host. The default output is the intact original; editing requires approval for exact original bytes and explicit decoded-clock cuts. Community proposals do not authorize edits.
+Docker runs the proxy as a headless, opt-in service for one trusted local administrator. Native builds can also offer a separate [loopback-only browser editor](web.md). It keeps publisher credentials and downloaded audio on your host. The default output is the intact original; editing requires approval for exact original bytes and explicit decoded-clock cuts. Community proposals do not authorize edits.
 
 ## Docker setup
 
@@ -78,7 +78,7 @@ docker compose up --detach --no-build --wait --wait-timeout 60
 
 The command prints the feed ID and a capability URL. Add that URL to a podcast app that can reach the advertised address. Treat it as a password. `feed list` and `feed rotate` also print secrets; keep terminal captures and shell automation output private. To revoke a leaked URL, stop the service, run `feed rotate --config /private/config.json --feed ID`, then restart and update the app. `feed remove` revokes the subscription. Never put source credentials in command arguments, environment variables, bug reports, or Compose files.
 
-There is no HTTP administration or product UI. See [core administration](core.md) for original previews, exact-digest approvals, restores, and explicit community commands. Preview and approval files should also live below `/private` with private permissions so the container can access them. MP3 re-encoding is disabled until `allow_mp3_reencode` is explicitly enabled. FFmpeg processes local files only in the proxy's media pipeline; the application restricts its protocols rather than asking FFmpeg to fetch publisher URLs.
+The Docker deployment remains headless: keep `serve` as its command and do not forward or publish an administrator port. See [core administration](core.md) for original previews, exact-digest approvals, restores, and explicit community commands. Preview and approval files should also live below `/private` with private permissions so the container can access them. MP3 re-encoding is disabled until `allow_mp3_reencode` is explicitly enabled. FFmpeg processes local files only in the proxy's media pipeline; the application restricts its protocols rather than asking FFmpeg to fetch publisher URLs.
 
 ## Network and authentication
 
@@ -86,7 +86,7 @@ Compose publishes only `127.0.0.1:8787`. That address is usable by apps on the s
 
 Requests must carry the exact `Host` authority from `public_base`, including a configured non-default port. Even health requests obey this rule. For another private endpoint, set `public_base` to the listener-accessible origin, configure a VPN or authenticated TLS reverse proxy, and set `SOUNDSKIP_HEALTH_HOST` to its authority before running Compose. Preserve that exact Host header through the reverse proxy, route from `/`, and allow only the delivery routes described in `docs/core.md`. Forwarded-host headers do not replace the check. Remove the default host publication only when an explicitly configured private frontend provides access; do not change it to a public wildcard as a shortcut.
 
-Feed and media paths contain revocable bearer capabilities. There is no account login, HTTP admin token, or independent health authentication. The Host check is not authentication. Disable frontend access logs containing paths, avoid third-party analytics, and keep capability URLs out of browser history sync and public monitoring. A trusted capability holder can read feed metadata, which may retain private publisher links. Rewriting enclosures does not anonymize an RSS feed. Apps that send subscription URLs to their own cloud service can disclose the capability there.
+RSS feed and media paths contain revocable bearer capabilities. The RSS listener has no account login, HTTP admin token, or independent health authentication. The Host check is not authentication. Disable frontend access logs containing paths, avoid third-party analytics, and keep capability URLs out of browser history sync and public monitoring. A trusted capability holder can read feed metadata, which may retain private publisher links. Rewriting enclosures does not anonymize an RSS feed. Apps that send subscription URLs to their own cloud service can disclose the capability there.
 
 Publisher downloads require public HTTPS destinations, validate DNS and redirects, and do not use environment HTTP proxies. Private, loopback, link-local, and reserved network destinations are rejected; a private-network publisher or a locally hosted synthetic feed is not a supported production source. Use the offline test injection points for simulations rather than weakening network policy. Keep container egress limited to the public publishers you intentionally subscribe to and any explicitly configured community service. Container network policy remains the host administrator's responsibility.
 
@@ -124,7 +124,15 @@ target/release/soundskip-proxy init --config "$HOME/.local/share/soundskip-proxy
 target/release/soundskip-proxy serve --config "$HOME/.local/share/soundskip-proxy-native/config.json"
 ```
 
-Native files belong to your OS user, not UID 65532. Keep the default `127.0.0.1:8787` listener and run administration as that same user with the service stopped.
+Native files belong to your OS user, not UID 65532. Keep the default `127.0.0.1:8787` RSS listener and run CLI administration as that same user with the service stopped.
+
+For a build that includes browser administration, stop `serve` and run this instead in a private terminal on the browser's machine:
+
+```sh
+target/release/soundskip-proxy web --config "$HOME/.local/share/soundskip-proxy-native/config.json"
+```
+
+`web` runs RSS too; do not run both commands on the same data directory. Open its terminal-only startup link, and reopen that same link after a page reload. Do not capture startup stdout in logs, reverse-proxy the editor, or forward its loopback port through Docker. [Browser operation and limits](web.md).
 
 ## Verification and CI
 

@@ -16,7 +16,7 @@ window.destination = 'https://markers.example';
 window.mount = (options = {}) => {
   const root = document.querySelector('main');
   communityReview(root, { ...feed, ...options.feed }, episode, options.server ?? destination,
-    options.noDraft ? null : { start_ms: 1000, end_ms: 2000 }, () => {
+    options.noDraft ? null : { start_ms: 1000, end_ms: 2000, peaks: [0.4, 0.9], from: 0, to: 5000 }, () => {
       window.backCount = (window.backCount || 0) + 1;
       root.replaceChildren(document.createTextNode('Editor reopened'));
     });

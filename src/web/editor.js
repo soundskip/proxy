@@ -195,7 +195,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
   const title = element('div', 'editor-title');
   const heading = element('h1', '', episode.title);
   heading.tabIndex = -1;
-  title.append(heading, element('p', '', feed.title));
+  title.append(element('p', '', feed.title), heading);
   const artwork = element('div', 'editor-cover');
   artwork.append(cover(feed));
   const menu = element('div', 'editor-menu');
@@ -223,14 +223,19 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
         showError(new Error('Open the original audio first.'));
         return;
       }
-      const draft = !mp3 && !edited ? drafts.get(currentEpisode.version) : null;
+      const stored = !mp3 && !edited ? drafts.get(currentEpisode.version) : null;
+      const draft = stored ? { start_ms: stored.start_ms, end_ms: stored.end_ms } : null;
       dispose();
       communityReview(root, feed, currentEpisode, server, draft || null, () => {
         openEditor(root, feed, currentEpisode, back, drafts, allowMp3, server);
       });
     }));
   }
-  header.append(button('←', () => leave(), 'editor-back'), artwork, title, more, menu);
+  const backButton = button('', () => leave(), 'editor-back');
+  const backIcon = svg('svg', { viewBox: '0 0 24 24', width: 24, height: 24, 'aria-hidden': 'true' });
+  backIcon.append(svg('path', { d: 'm15 5-7 7 7 7' }));
+  backButton.append(backIcon, element('span', 'editor-back-label', 'Episodes'));
+  header.append(backButton, artwork, title, more, menu);
   header.firstChild.setAttribute('aria-label', 'Back to episodes');
   const body = element('div', 'editor-body');
   const errorBox = element('p', 'editor-error');
@@ -244,6 +249,8 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     if (mode === 'editing') {
       cursor = time;
       timeLabel.textContent = timestamp(cursor);
+      transport.value = String(Math.round(cursor));
+      transport.setAttribute('aria-valuetext', timestamp(cursor, 1));
     }
     drawPlayhead(time);
   }, playing => {
@@ -359,6 +366,12 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
   overview.setAttribute('aria-label', 'Visible waveform window');
   overview.addEventListener('input', () => setView(Number(overview.value) - viewSize / 2));
   const durationLabel = element('span', 'editor-duration');
+  const transport = element('input', 'editor-transport');
+  transport.type = 'range';
+  transport.min = '0';
+  transport.step = '100';
+  transport.setAttribute('aria-label', 'Original audio position');
+  transport.addEventListener('input', () => seekTo(Number(transport.value)));
   const zoomLabel = element('label', 'editor-zoom');
   zoomLabel.append(element('span', 'editor-sr-only', 'Waveform zoom'));
   const zoom = element('select');
@@ -376,7 +389,14 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
   const zoomIcon = svg('svg', { viewBox: '0 0 24 24', width: 20, height: 20, 'aria-hidden': 'true', class: 'editor-zoom-icon' });
   zoomIcon.append(svg('circle', { cx: 10, cy: 10, r: 7 }), svg('path', { d: 'M15 15l6 6' }));
   zoomLabel.append(zoomIcon, zoom);
-  toolbar.append(playButton, timeLabel, overview, durationLabel, zoomLabel);
+  const scrub = element('div', 'editor-scrub');
+  const track = svg('svg', { viewBox: '0 0 100 4', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  const progress = svg('line', { x1: 0, x2: 0, y1: 2, y2: 2, class: 'editor-transport-progress' });
+  track.append(svg('line', { x1: 0, x2: 100, y1: 2, y2: 2 }), progress);
+  scrub.append(track, transport);
+  toolbar.append(playButton, scrub, timeLabel, durationLabel);
+  const draftHeading = element('div', 'editor-draft-heading');
+  draftHeading.append(draftLabel, zoomLabel);
   const previewToolbar = element('div', 'editor-preview-toolbar');
   const previewTitle = element('h2', 'editor-preview-title', 'Preview cut');
   const previewHint = element('p', '', '3 seconds on each side');
@@ -429,15 +449,54 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
   });
   precisionInput.addEventListener('input', () => precisionInput.setCustomValidity(''));
   precisionInput.addEventListener('keydown', event => { if (event.key === 'Escape') closePrecision(); });
-  waveArea.append(precision, wave, axis);
+  waveArea.append(precision, wave, axis, overview);
+  const fields = element('div', 'editor-fields');
+  const boundaryInputs = {};
+  for (const [boundary, name] of [['start_ms', 'Start'], ['end_ms', 'End']]) {
+    const label = element('label', 'editor-field');
+    const input = element('input');
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.setAttribute('aria-label', `Cut ${name.toLowerCase()} time`);
+    const commit = () => {
+      if (!selection || mode !== 'editing') return;
+      const value = parseTimestamp(input.value);
+      const valid = value !== null && value >= 0 && value <= duration &&
+        (boundary === 'start_ms' ? value < selection.end_ms : value > selection.start_ms);
+      input.setCustomValidity(valid ? '' : 'Enter a time inside this recording, with start before end. Use m:ss or h:mm:ss, with up to three decimal places.');
+      if (!valid) { input.reportValidity(); return; }
+      if (value !== selection[boundary]) changeBoundary(boundary, value);
+      input.value = timestamp(selection[boundary], 3).replace(/0{1,2}$/, '');
+    };
+    input.addEventListener('change', commit);
+    input.addEventListener('input', () => input.setCustomValidity(''));
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); commit(); }
+      if (event.key === 'Escape') {
+        input.value = timestamp(selection[boundary], 3).replace(/0{1,2}$/, '');
+        input.setCustomValidity('');
+      }
+    });
+    boundaryInputs[boundary] = input;
+    label.append(element('span', '', name), input);
+    fields.append(label);
+    if (boundary === 'start_ms') {
+      const arrow = svg('svg', { viewBox: '0 0 24 24', width: 24, height: 24, class: 'editor-fields-arrow', 'aria-hidden': 'true' });
+      arrow.append(svg('path', { d: 'M4 12h16m-7-7 7 7-7 7' }));
+      fields.append(arrow);
+    }
+  }
   const footer = element('footer', 'editor-footer');
   const summary = element('p', 'editor-summary');
   const previewButton = button('Start cut', () => {
     if (!selection) {
       const start = Math.min(cursor, Math.max(0, duration - 1));
       setSelection(start, Math.min(duration, start + 30000));
-    } else void preparePreview();
+    } else if (Object.values(boundaryInputs).every(input => input.reportValidity())) void preparePreview();
   }, 'editor-primary');
+  const previewLabel = element('span', 'editor-preview-label');
+  const cutDuration = element('span', 'editor-cut-duration');
   const status = element('p', 'editor-status', 'Preparing original audio…');
   status.setAttribute('role', 'status');
   body.append(status);
@@ -465,7 +524,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     listened = false;
     selection = { start_ms: Math.round(clamp(start, 0, duration - 1)), end_ms: Math.round(clamp(end, 1, duration)) };
     if (selection.end_ms <= selection.start_ms) selection.end_ms = Math.min(duration, selection.start_ms + 1);
-    drafts.set(currentEpisode.version, { ...selection });
+    saveDraft();
     updateSelection();
   }
   function changeBoundary(boundary, value) {
@@ -473,11 +532,40 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     setSelection(boundary === 'start_ms' ? clamp(value, 0, selection.end_ms - 1) : selection.start_ms,
       boundary === 'end_ms' ? clamp(value, selection.start_ms + 1, duration) : selection.end_ms);
   }
+  function saveDraft() {
+    if (!selection) return;
+    const draft = { start_ms: selection.start_ms, end_ms: selection.end_ms };
+    if (wavePeaks.length) {
+      const count = Math.min(75, wavePeaks.length);
+      draft.peaks = Array.from({ length: count }, (_, index) => {
+        let value = 0;
+        for (let i = Math.floor(index * wavePeaks.length / count); i < Math.floor((index + 1) * wavePeaks.length / count); i++) {
+          if (!Number.isFinite(wavePeaks[i])) return 0;
+          value = Math.max(value, clamp(wavePeaks[i], 0, 1));
+        }
+        return value;
+      });
+      draft.from = viewStart;
+      draft.to = Math.min(duration, viewStart + viewSize);
+    }
+    drafts.set(currentEpisode.version, draft);
+  }
   function updateSelection() {
-    draftLabel.textContent = selection ? 'Draft cut · original audio' : 'Original audio';
+    draftLabel.textContent = selection ? 'Draft cut' : 'Original audio';
     summary.textContent = selection ? `Draft cut · ${((selection.end_ms - selection.start_ms) / 1000).toFixed(1)} seconds selected` : 'Drag across the waveform or start a cut at the playhead.';
+    fields.hidden = !selection;
+    for (const [boundary, input] of Object.entries(boundaryInputs)) {
+      if (selection && document.activeElement !== input) {
+        input.value = timestamp(selection[boundary], 3).replace(/0{1,2}$/, '');
+        input.setCustomValidity('');
+      }
+    }
     previewButton.disabled = busy;
-    previewButton.textContent = selection ? 'Preview cut' : 'Start cut';
+    if (!previewButton.contains(previewLabel)) previewButton.replaceChildren(previewLabel, cutDuration);
+    previewLabel.textContent = selection ? 'Preview cut' : 'Start cut';
+    previewButton.setAttribute('aria-label', selection ? 'Preview cut' : 'Start cut');
+    cutDuration.hidden = !selection;
+    if (selection) cutDuration.textContent = `${((selection.end_ms - selection.start_ms) / 1000).toFixed(1)} sec`;
     drawWave();
   }
   function setView(start) {
@@ -526,6 +614,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     if (mode === 'preview') x = time / (previewInfo.before_ms + previewInfo.after_ms) * plotWidth;
     else x = xAt(time);
     playhead.setAttribute('d', x >= 0 && x <= plotWidth ? `M${x},0v190M${x - 4},0h8v6l-4,5l-4,-5z` : '');
+    progress.setAttribute('x2', duration ? String(cursor / duration * 100) : '0');
     seek.setAttribute('aria-valuenow', String(Math.round(cursor)));
     seek.setAttribute('aria-valuetext', timestamp(cursor, 1));
   }
@@ -554,7 +643,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     const value = selection[boundary];
     const x = xAt(value);
     const offscreen = x < 0 || x > plotWidth;
-    const label = svg('g', { role: 'button', tabindex: 0, class: 'editor-boundary-label', 'data-focus': `label-${boundary}`, 'aria-label': `${start ? 'Start' : 'End'} timestamp ${timestamp(value, 3)}${offscreen ? ', outside visible window. Show boundary' : ', edit timestamp'}` });
+    const label = svg('g', { role: 'button', tabindex: 0, class: `editor-boundary-label${offscreen ? ' editor-boundary-offscreen' : ''}`, 'data-focus': `label-${boundary}`, 'aria-label': `${start ? 'Start' : 'End'} timestamp ${timestamp(value, 3)}${offscreen ? ', outside visible window. Show boundary' : ', edit timestamp'}` });
     const rightward = offscreen ? x < 0 : start ? x < plotWidth - 120 : x < 120;
     const labelX = offscreen ? (rightward ? 16 : plotWidth - 16) : x + (rightward ? 24 : -24);
     const labelY = start ? 21 : 43;
@@ -573,8 +662,8 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     if (!offscreen) {
       const handle = svg('g', { role: 'slider', tabindex: 0, class: 'editor-boundary', 'data-boundary': boundary, 'data-focus': boundary, 'aria-label': `${start ? 'Cut start' : 'Cut end'}`, 'aria-valuemin': start ? 0 : selection.start_ms + 1, 'aria-valuemax': start ? selection.end_ms - 1 : duration, 'aria-valuenow': value, 'aria-valuetext': timestamp(value, 3) });
       handle.append(svg('line', { x1: x, x2: x, y1: 0, y2: 190 }),
-        svg('rect', { x: x - 4, y: start ? 0 : 26, width: 16, height: 30, rx: 3, class: 'editor-grip' }),
-        svg('path', { d: `M${x + 2},${start ? 8 : 34}v14m4,-14v14`, class: 'editor-grip-lines' }),
+        svg('rect', { x: start ? x : x - 14, y: start ? 0 : 160, width: 14, height: 30, rx: 3, class: 'editor-grip' }),
+        svg('path', { d: `M${start ? x + 5 : x - 9},${start ? 10 : 170}v10m3,-10v10`, class: 'editor-grip-lines' }),
         svg('rect', { x: x - 22, y: 54, width: 44, height: 136, fill: 'transparent' }));
       handle.addEventListener('keydown', event => {
         const direction = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1 : event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : 0;
@@ -599,6 +688,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
       const result = await api('wave', { session, start_ms: Math.floor(viewStart), end_ms: Math.ceil(Math.min(duration, viewStart + viewSize)), bins: Math.min(2048, Math.max(64, Math.round(plotWidth / 3))) }, waveController.signal);
       if (!isAlive() || generation !== waveGeneration || mode !== 'editing') return;
       wavePeaks = result.peaks;
+      if (drafts.has(currentEpisode.version)) saveDraft();
       drawWave();
     } catch (error) { if (generation === waveGeneration) showError(error); }
     finally { if (generation === waveGeneration) wave.setAttribute('aria-busy', 'false'); }
@@ -608,6 +698,8 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     player.stop();
     cursor = Math.round(clamp(position, 0, duration));
     timeLabel.textContent = timestamp(cursor);
+    transport.value = String(cursor);
+    transport.setAttribute('aria-valuetext', timestamp(cursor, 1));
     drawPlayhead();
     if (playing && cursor < duration) playOriginal();
   }
@@ -646,7 +738,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     const previous = drag;
     drag = null;
     selection = previous.selection;
-    if (selection) drafts.set(currentEpisode.version, { ...selection });
+    if (selection) saveDraft();
     else drafts.delete(currentEpisode.version);
     updateSelection();
   }
@@ -684,8 +776,10 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     footer.replaceChildren(summary, previewButton);
     wave.setAttribute('aria-label', 'Original waveform');
     seek.setAttribute('tabindex', '0');
-    body.replaceChildren(draftLabel, toolbar, waveArea, footer);
+    body.replaceChildren(toolbar, draftHeading, waveArea, fields, footer);
     timeLabel.textContent = timestamp(cursor);
+    transport.value = String(Math.round(cursor));
+    transport.setAttribute('aria-valuetext', timestamp(cursor, 1));
     precision.hidden = true;
     updateSelection();
     setView(viewStart);
@@ -704,7 +798,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     const identity = operation;
     operationController = new AbortController();
     try {
-      const info = await api('preview', { session, ...selection }, operationController.signal);
+      const info = await api('preview', { session, start_ms: selection.start_ms, end_ms: selection.end_ms }, operationController.signal);
       if (!isAlive() || identity !== operation) return;
       if (!(info.before_ms + info.after_ms > 0)) throw new Error('Leave some audio before or after the cut so you can hear the join.');
       const buffer = await bytes('join', { session, ticket: info.ticket }, operationController.signal);
@@ -719,7 +813,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
       if (isAlive() && identity === operation) {
         busy = false;
         previewButton.disabled = false;
-        previewButton.textContent = 'Preview cut';
+        updateSelection();
       }
     }
   }
@@ -895,13 +989,15 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     edited = result.edited;
     mp3 = result.clock === 'ffmpeg-decoded-v1';
     restoreAction.disabled = !edited;
-    selection = drafts.get(episode.version) || result.cut;
+    const stored = drafts.get(episode.version) || result.cut;
+    selection = stored ? { start_ms: stored.start_ms, end_ms: stored.end_ms } : null;
     if (selection && !(selection.start_ms >= 0 && selection.end_ms > selection.start_ms && selection.end_ms <= duration)) selection = null;
     restoreOnly = edited && !result.cut;
     viewSize = Math.min(duration, WINDOW_MS);
     cursor = selection ? Math.max(0, selection.start_ms - 6000) : 0;
     viewStart = clamp(cursor - viewSize / 3, 0, Math.max(0, duration - viewSize));
     overview.max = String(duration);
+    transport.max = String(duration);
     durationLabel.textContent = timestamp(duration);
     seek.setAttribute('aria-valuemax', duration);
     if (restoreOnly) {

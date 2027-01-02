@@ -33,7 +33,7 @@ const server = createServer(async (request, response) => {
     } else if (request.url === '/shared.js') content = await asset('shared.js');
     else if (request.url === '/fixture.js') content = fixture;
     else if (request.url === '/common.css') { content = await asset('common.css'); mime = 'text/css'; }
-    else if (['/dm.woff2', '/fraunces.woff2'].includes(request.url)) { content = await asset(request.url.slice(1)); mime = 'font/woff2'; }
+    else if (['/dm.woff2', '/dm-600.woff2', '/dm-700.woff2'].includes(request.url)) { content = await asset(request.url.slice(1)); mime = 'font/woff2'; }
     else if (request.url === '/editor.css') { content = await readFile(new URL('editor.css', base)); mime = 'text/css'; }
     else if (request.url === '/editor.js' || request.url === '/community.js') content = await readFile(new URL(request.url.slice(1), base));
     else { response.writeHead(404); response.end(); return; }
@@ -56,7 +56,7 @@ function wav(ms) {
 }
 let passed = 0;
 async function test(name, run, options = {}) {
-  const context = await browser.newContext({ viewport: options.phone ? { width: 390, height: 844 } : { width: 1120, height: 760 }, reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: options.phone ? { width: 390, height: 824 } : { width: 1120, height: 760 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const calls = [];
@@ -123,18 +123,17 @@ async function screenshot(page, name) {
 }
 try {
   for (const [start, end] of [[14900, 15900], [100, 1100]]) {
-    await test(`phone timestamps stay inside the plot for ${start}-${end}`, async ({ page }) => {
+    await test(`phone timestamp fields fit for ${start}-${end}`, async ({ page }) => {
       await page.evaluate(([start_ms, end_ms]) => {
         window.drafts.set('v1', { start_ms, end_ms });
         window.mount();
       }, [start, end]);
       await page.getByRole('slider', { name: 'Cut end' }).waitFor();
-      const labels = page.locator('.editor-boundary-label text');
-      assert.equal(await labels.count(), 2);
-      for (const label of await labels.all()) {
-        const box = await label.boundingBox();
-        const wave = await page.locator('.editor-wave').boundingBox();
-        assert.ok(box.x >= wave.x && box.x + box.width <= wave.x + wave.width);
+      for (const [name, value] of [['Cut start time', start], ['Cut end time', end]]) {
+        const input = page.getByRole('textbox', { name, exact: true });
+        assert.equal(await input.evaluate(node => window.parseTimestamp(node.value)), value);
+        const box = await input.boundingBox();
+        assert.ok(box.x >= 0 && box.x + box.width <= 390);
       }
     }, { duration: 16000, phone: true });
   }
@@ -149,7 +148,7 @@ try {
     assert.equal(await page.locator('.editor-current').textContent(), '1:12:08');
     await page.getByRole('combobox', { name: 'Waveform zoom' }).selectOption('30000');
     await page.getByRole('button', { name: /End timestamp.*outside visible/ }).waitFor();
-    assert.deepEqual(await page.evaluate(() => window.drafts.get('v1')), { start_ms: 4334200, end_ms: 4382600 });
+    assert.deepEqual(await page.evaluate(() => { const { start_ms, end_ms } = window.drafts.get('v1'); return { start_ms, end_ms }; }), { start_ms: 4334200, end_ms: 4382600 });
     await handle.focus();
     await page.keyboard.press('ArrowRight');
     assert.equal(await page.evaluate(() => window.drafts.get('v1').start_ms), 4334300);
@@ -164,7 +163,7 @@ try {
     assert.equal(await input.evaluate(node => node.validity.valid), false);
     await page.keyboard.press('Escape');
     await page.getByRole('slider', { name: 'Visible waveform window' }).evaluate(node => { node.value = '6000000'; node.dispatchEvent(new Event('input', { bubbles: true })); });
-    assert.deepEqual(await page.evaluate(() => window.drafts.get('v1')), { start_ms: 4334250, end_ms: 4382600 });
+    assert.deepEqual(await page.evaluate(() => { const { start_ms, end_ms } = window.drafts.get('v1'); return { start_ms, end_ms }; }), { start_ms: 4334250, end_ms: 4382600 });
     assert.equal(await page.getByRole('slider', { name: 'Original audio playhead' }).getAttribute('aria-valuenow'), '4328200');
     await page.getByRole('button', { name: /Start timestamp.*outside visible/ }).click();
     await handle.waitFor();
@@ -296,19 +295,66 @@ try {
       assert.equal(await page.getByRole('heading', { name: 'Original restored', exact: true }).count(), 0);
     }, { [response]: 'restore', edited: true });
   }
-  await test('phone layout has visible boundary timestamps and no horizontal overflow', async ({ page }) => {
+  await test('Shelf phone layout has editable boundaries, transport and cut duration', async ({ page, calls }) => {
     await page.evaluate(() => { window.drafts.set('v1', { start_ms: 4334200, end_ms: 4382600 }); window.mount(); });
-    await page.getByRole('button', { name: 'Preview cut', exact: true }).waitFor();
-    await page.getByRole('combobox', { name: 'Waveform zoom' }).selectOption('30000');
+    const preview = page.getByRole('button', { name: 'Preview cut', exact: true });
+    await preview.waitFor();
+    assert.match(await preview.textContent(), /48\.4 sec/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    const font = await page.getByRole('button', { name: /Start timestamp/ }).locator('text').evaluate(node => node.getBoundingClientRect().height);
-    assert.ok(font >= 12);
+    const start = page.getByRole('textbox', { name: 'Cut start time', exact: true });
+    const end = page.getByRole('textbox', { name: 'Cut end time', exact: true });
+    await screenshot(page, 'editor-shelf-phone');
+    assert.ok((await preview.boundingBox()).y + (await preview.boundingBox()).height <= 824);
+    await start.fill('1:12:14.250');
+    await start.press('Enter');
+    assert.equal(await page.evaluate(() => window.drafts.get('v1').start_ms), 4334250);
+    await end.fill('1:12:00');
+    await end.press('Enter');
+    assert.equal(await end.evaluate(node => node.validity.valid), false);
+    await preview.click();
+    assert.equal(calls.some(call => call.name === 'preview'), false);
+    await end.press('Escape');
+    assert.equal(await end.inputValue(), '1:13:02.6');
+    assert.equal(calls.some(call => ['preview', 'join', 'approve', 'audio'].includes(call.name)), false);
+    await page.getByRole('slider', { name: 'Original audio position', exact: true }).evaluate(node => { node.value = '4329000'; node.dispatchEvent(new Event('input')); });
+    assert.equal(await page.locator('.editor-current').textContent(), '1:12:09');
+    assert.equal(await page.getByRole('slider', { name: 'Original audio playhead', exact: true }).getAttribute('aria-valuenow'), '4329000');
+    await page.getByRole('combobox', { name: 'Waveform zoom' }).selectOption('30000');
+    await page.getByRole('button', { name: /End timestamp.*outside visible/ }).waitFor();
     await screenshot(page, 'editor-zoom-phone');
     await page.getByRole('button', { name: 'Preview cut', exact: true }).click();
     await page.getByRole('heading', { name: 'Preview cut', exact: true }).waitFor();
     await screenshot(page, 'editor-preview-phone');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   }, { phone: true });
+  await test('draft mini-waves stay bounded and never enter review API payloads', async ({ page, calls }) => {
+    await page.evaluate(() => { window.drafts.set('v1', { start_ms: 4334200, end_ms: 4382600, peaks: [1], from: 0, to: 1 }); window.mount(); });
+    await page.waitForFunction(() => window.drafts.get('v1').peaks?.length > 1);
+    const draft = await page.evaluate(() => window.drafts.get('v1'));
+    const wave = calls.filter(call => call.name === 'wave').at(-1);
+    assert.ok(draft.peaks.length <= 75 && draft.peaks.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
+    assert.equal(draft.from, wave.start_ms);
+    assert.equal(draft.to, wave.end_ms);
+    await page.getByRole('textbox', { name: 'Cut start time', exact: true }).fill('1:12:14.250');
+    await page.getByRole('textbox', { name: 'Cut start time', exact: true }).press('Enter');
+    await page.getByRole('button', { name: 'Preview cut', exact: true }).click();
+    await page.getByRole('button', { name: 'Approve locally', exact: true }).waitFor();
+    const preview = calls.filter(call => call.name === 'preview').at(-1);
+    assert.deepEqual(Object.keys(preview).sort(), ['end_ms', 'name', 'session', 'start_ms']);
+    assert.equal(preview.start_ms, 4334250);
+    assert.equal(calls.some(call => call.name === 'approve'), false);
+  });
+  await test('opening an approved cut does not create an unrequested draft', async ({ page }) => {
+    await page.evaluate(() => window.mount({ edited: true }));
+    await page.getByRole('button', { name: 'Preview cut', exact: true }).waitFor();
+    await page.waitForFunction(() => document.querySelector('.editor-wave').getAttribute('aria-busy') === 'false');
+    assert.equal(await page.evaluate(() => window.drafts.has('v1')), false);
+  }, { edited: true, cut: { start_ms: 1000, end_ms: 2000 } });
+  await test('draft mini-wave fields are omitted until visible waveform data arrives', async ({ page }) => {
+    await mount(page); await startCut(page);
+    assert.deepEqual(await page.evaluate(() => Object.keys(window.drafts.get('v1')).sort()), ['end_ms', 'start_ms']);
+    await page.waitForFunction(() => window.drafts.get('v1').peaks?.length > 0);
+  }, { waveDelay: 500 });
   await test('bounded Web Audio schedules contiguous chunks and releases nodes', async ({ page, calls }) => {
     await page.evaluate(() => {
       window.playResult = null;

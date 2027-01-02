@@ -3,6 +3,44 @@ import { openEditor } from './editor.js';
 import { invitationControl, forgetInvitation } from './community.js';
 
 const drafts = new Map();
+const pageSize = 24;
+
+// Display dates are publisher text, not sortable timestamps. Preserve each
+// publisher's episode order and interleave shows rather than inventing recency.
+function acrossShows(feeds) {
+  const episodes = [];
+  let active = feeds.filter(feed => feed.episodes.length);
+  for (let index = 0; active.length; index++) {
+    for (const feed of active) episodes.push({ feed, episode: feed.episodes[index] });
+    active = active.filter(feed => feed.episodes.length > index + 1);
+  }
+  return episodes;
+}
+
+function draftWave(draft) {
+  if (!Array.isArray(draft.peaks) || !draft.peaks.length ||
+      !draft.peaks.every(value => Number.isFinite(value) && value >= 0 && value <= 1) ||
+      !Number.isFinite(draft.from) || !Number.isFinite(draft.to) || draft.to <= draft.from) return null;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 240 46');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('lib-draft-wave');
+  const bins = Math.min(80, draft.peaks.length);
+  for (let index = 0; index < bins; index++) {
+    const first = Math.floor(index * draft.peaks.length / bins);
+    const end = Math.floor((index + 1) * draft.peaks.length / bins);
+    let peak = 0;
+    for (let sample = first; sample < end; sample++) peak = Math.max(peak, draft.peaks[sample]);
+    const time = draft.from + (index + .5) / bins * (draft.to - draft.from);
+    const height = Math.max(1, peak * 44);
+    const x = (index + .5) / bins * 240;
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', `M${x} ${23 - height / 2}v${height}`);
+    if (time >= draft.start_ms && time < draft.end_ms) path.classList.add('lib-wave-cut');
+    svg.append(path);
+  }
+  return svg;
+}
 const icons = {
   back: ['M20 12H4m6-6-6 6 6 6'],
   next: ['m9 5 7 7-7 7'],
@@ -86,6 +124,10 @@ export function mount(root) {
   let selected;
   let screen = 'library';
   let phoneEpisodes = false;
+  const mobile = matchMedia('(max-width: 760px)');
+  let feedPage = 0;
+  let episodePage = 0;
+  let filtersOpen = false;
   let filter = 'all';
   let podcastQuery = '';
   let episodeQuery = '';
@@ -237,22 +279,42 @@ export function mount(root) {
 
   function header() {
     const bar = el('header', 'lib-header');
-    const home = button('', () => { phoneEpisodes = false; go('library'); }, 'lib-home');
+    const home = button('', () => { phoneEpisodes = false; episodePage = 0; go('library'); }, 'lib-home');
     home.setAttribute('aria-label', 'Soundskip library');
     const logo = el('img', 'lib-logo');
     logo.src = '/logo.svg';
     logo.alt = 'Soundskip';
     home.append(logo);
-    const settings = button('Settings', () => go('settings'), 'lib-settings-button', 'settings');
+    const settings = button('Settings', () => go('settings'), 'lib-settings-button', mobile.matches ? 'more' : 'settings');
     settings.setAttribute('aria-label', 'Settings');
     if (['settings', 'storage', 'mp3', 'service'].includes(screen)) settings.setAttribute('aria-current', 'page');
-    bar.append(home, settings, button('Add podcast', () => go('add'), 'lib-primary lib-header-add', 'plus'));
+    bar.append(home);
+    if (mobile.matches) {
+      const search = iconButton(screen === 'subscriptions' ? 'Find a podcast' : 'Find an episode', 'search', () => {
+        if (screen === 'subscriptions') {
+          podcastSearch = !podcastSearch;
+          if (!podcastSearch) podcastQuery = '';
+        } else {
+          episodeSearch = !episodeSearch;
+          if (!episodeSearch) episodeQuery = '';
+          screen = 'library';
+        }
+        episodePage = 0;
+        render();
+        root.querySelector(screen === 'subscriptions' ? '.lib-podcast-search input' : '.lib-episode-search input')?.focus();
+      });
+      search.setAttribute('aria-expanded', String(screen === 'subscriptions' ? podcastSearch : episodeSearch));
+      bar.append(search, iconButton('Add podcast', 'plus', () => go('add')), settings);
+    } else {
+      bar.append(settings, button('Add podcast', () => go('add'), 'lib-primary lib-header-add', 'plus'));
+    }
     return bar;
   }
 
   function sidebar() {
     const rail = el('aside', 'lib-sidebar');
     const heading = el('div', 'lib-rail-heading');
+    if (mobile.matches) heading.append(iconButton('Back to library', 'back', () => { phoneEpisodes = false; go('library'); }));
     heading.append(el('h2', '', 'Podcasts'));
     const toggle = iconButton('Find a podcast', 'search', () => {
       podcastSearch = !podcastSearch;
@@ -264,6 +326,7 @@ export function mount(root) {
     heading.append(toggle, button('Add podcast', () => go('add'), 'lib-primary lib-phone-add', 'plus'));
     const search = searchField('Find a podcast', podcastQuery, value => {
       podcastQuery = value;
+      feedPage = 0;
       fillFeeds(list);
     });
     search.classList.add('lib-podcast-search');
@@ -280,12 +343,14 @@ export function mount(root) {
   function fillFeeds(list) {
     list.replaceChildren();
     const found = (data?.feeds || []).filter(item => item.title.toLocaleLowerCase().includes(podcastQuery.toLocaleLowerCase()));
-    for (const item of found) {
+    feedPage = Math.min(feedPage, Math.max(0, Math.ceil(found.length / pageSize) - 1));
+    for (const item of found.slice(feedPage * pageSize, (feedPage + 1) * pageSize)) {
       const row = button('', () => {
         if (busy) return;
         selected = item.id;
         phoneEpisodes = true;
         episodeQuery = '';
+        episodePage = 0;
         filter = 'all';
         go('library');
       }, 'lib-feed');
@@ -299,6 +364,16 @@ export function mount(root) {
       list.append(row);
     }
     if (!found.length && data?.feeds.length) list.append(el('p', 'lib-empty-search', 'No podcasts match your search.'));
+    pagination(list, found.length, feedPage, page => { feedPage = page; fillFeeds(list); list.querySelector('button')?.focus(); }, 'podcasts');
+  }
+
+  function pagination(list, count, page, change, label) {
+    if (count <= pageSize) return;
+    const controls = el('div', 'lib-pagination');
+    if (page > 0) controls.append(button(`Previous ${label}`, () => change(page - 1)));
+    controls.append(el('span', '', `${page * pageSize + 1}-${Math.min(count, (page + 1) * pageSize)} of ${count}`));
+    if ((page + 1) * pageSize < count) controls.append(button(`Next ${label}`, () => change(page + 1)));
+    list.append(controls);
   }
 
   function back(text, next) {
@@ -326,7 +401,7 @@ export function mount(root) {
   function selectedHeading(managing = false) {
     const item = feed();
     const mobileNav = el('div', 'lib-episode-nav');
-    mobileNav.append(button('Podcasts', () => { phoneEpisodes = false; go('library'); }, 'lib-back', 'back'));
+    mobileNav.append(button('Podcasts', () => { phoneEpisodes = false; episodePage = 0; go('library'); }, 'lib-back', 'back'));
     mobileNav.append(iconButton('Find an episode', 'search', () => {
       episodeSearch = !episodeSearch;
       if (!episodeSearch) episodeQuery = '';
@@ -358,17 +433,22 @@ export function mount(root) {
     return ['Original', null, ''];
   }
 
-  function fillEpisodes(list) {
+  function fillEpisodes(list, crossShow = false) {
     list.replaceChildren();
-    const item = feed();
-    const episodes = item.episodes.filter(episode => {
+    const source = crossShow ? acrossShows(data.feeds) : feed().episodes.map(episode => ({ feed: feed(), episode }));
+    const episodes = source.filter(({ feed: item, episode }) => {
       if (filter === 'drafts' && !drafts.has(episode.version)) return false;
       if (filter === 'edited' && !episode.edited) return false;
-      return episode.title.toLocaleLowerCase().includes(episodeQuery.toLocaleLowerCase());
+      const title = crossShow ? `${episode.title} ${item.title}` : episode.title;
+      return title.toLocaleLowerCase().includes(episodeQuery.toLocaleLowerCase());
     });
-    for (const episode of episodes) {
+    if (crossShow) episodes.sort((a, b) => Number(drafts.has(b.episode.version)) - Number(drafts.has(a.episode.version)));
+    episodePage = Math.min(episodePage, Math.max(0, Math.ceil(episodes.length / pageSize) - 1));
+    for (const { feed: item, episode } of episodes.slice(episodePage * pageSize, (episodePage + 1) * pageSize)) {
+      const draft = drafts.get(episode.version);
       const row = button('', () => {
         if (busy) return;
+        selected = item.id;
         ++epoch;
         controller?.abort();
         screen = 'editor';
@@ -378,20 +458,34 @@ export function mount(root) {
           problem = '';
           load();
         }, drafts, data.allow_mp3_reencode, data.community_server);
-      }, 'lib-episode');
+      }, `lib-episode${crossShow ? ' lib-cross-episode' : ''}${draft ? ' lib-has-draft' : ''}`);
       const title = el('span', 'lib-episode-title', episode.title);
-      const meta = el('span', 'lib-episode-meta', [episode.date, episode.duration].filter(Boolean).join('  ·  '));
+      const meta = el('span', 'lib-episode-meta', (crossShow ? [item.title, draft ? null : episode.duration] : [episode.date, episode.duration]).filter(Boolean).join(' · '));
       const [label, glyph, className] = episodeState(episode);
       const state = el('span', `lib-episode-state ${className}`);
-      if (glyph) state.append(icon(glyph));
+      if (glyph && !crossShow) state.append(icon(glyph));
       state.append(el('span', '', label));
-      row.append(title, meta, state, icon('next'));
+      if (crossShow) {
+        row.append(artwork(item));
+        if (draft) {
+          const preview = el('span', 'lib-draft-preview');
+          const wave = draftWave(draft);
+          if (wave) preview.append(wave);
+          if (Number.isFinite(draft.start_ms) && Number.isFinite(draft.end_ms) && draft.end_ms > draft.start_ms) {
+            state.append(el('span', 'lib-draft-duration', `${Number(((draft.end_ms - draft.start_ms) / 1000).toFixed(1))} sec`));
+          }
+          preview.append(state);
+          row.append(preview);
+        } else if (episode.edited) meta.append(el('span', 'lib-applied-label', ' · Cut applied'));
+      } else row.append(state);
+      row.append(title, meta, icon(crossShow && !draft ? 'more' : 'next'));
       list.append(row);
     }
     if (!episodes.length) {
-      const text = item.episodes.length ? 'No episodes match this view.' : 'No episodes yet. Refresh the feed to check for episodes.';
+      const text = source.length ? 'No episodes match this view.' : 'No episodes yet. Refresh a feed to check for episodes.';
       list.append(el('p', 'lib-empty-search', text));
     }
+    pagination(list, episodes.length, episodePage, page => { episodePage = page; fillEpisodes(list, crossShow); list.querySelector('button')?.focus(); }, 'episodes');
   }
 
   function library() {
@@ -403,19 +497,49 @@ export function mount(root) {
       content.append(empty);
       return;
     }
-    selectedHeading();
+    const crossShow = mobile.matches && !phoneEpisodes;
+    if (crossShow) {
+      const podcasts = el('section', 'lib-shelf');
+      const heading = el('div', 'lib-shelf-heading');
+      heading.append(el('h1', '', 'Podcasts'), button('View all', () => { feedPage = 0; go('subscriptions'); }, 'lib-view-all'));
+      const shelf = el('nav', 'lib-shelf-podcasts');
+      shelf.setAttribute('aria-label', 'Podcast shelf');
+      for (const item of data.feeds.slice(0, 4)) {
+        const tile = button('', () => {
+          selected = item.id;
+          phoneEpisodes = true;
+          episodeQuery = '';
+          episodePage = 0;
+          filter = 'all';
+          go('library');
+        }, 'lib-shelf-podcast');
+        tile.setAttribute('aria-label', item.title);
+        tile.title = item.title;
+        tile.append(artwork(item));
+        shelf.append(tile);
+      }
+      podcasts.append(heading, shelf);
+      const headingEpisodes = el('div', 'lib-home-heading');
+      headingEpisodes.append(el('h2', '', 'Episodes'));
+      const toggleFilters = iconButton('Filter episodes', 'settings', () => { filtersOpen = !filtersOpen; render(); root.querySelector('.lib-home-heading button')?.focus(); });
+      toggleFilters.setAttribute('aria-expanded', String(filtersOpen));
+      headingEpisodes.append(toggleFilters);
+      content.append(podcasts, headingEpisodes);
+    } else selectedHeading();
     const tabs = el('div', 'lib-tabs');
+    tabs.hidden = crossShow && !filtersOpen;
     tabs.setAttribute('role', 'group');
     tabs.setAttribute('aria-label', 'Filter episodes');
     for (const [key, label] of [['all', 'All episodes'], ['drafts', 'Drafts'], ['edited', 'Edited']]) {
       const tab = button(label, () => {
         filter = key;
+        episodePage = 0;
         render();
         root.querySelector('.lib-tab[aria-pressed="true"]')?.focus();
       }, 'lib-tab');
       tab.setAttribute('aria-pressed', String(filter === key));
       if (key !== 'all') {
-        const count = feed().episodes.filter(episode => key === 'edited' ? episode.edited : drafts.has(episode.version)).length;
+        const count = (crossShow ? data.feeds.flatMap(item => item.episodes) : feed().episodes).filter(episode => key === 'edited' ? episode.edited : drafts.has(episode.version)).length;
         tab.append(el('span', 'lib-count', String(count)));
       }
       tabs.append(tab);
@@ -431,11 +555,11 @@ export function mount(root) {
     content.append(tabs);
     const list = el('div', 'lib-episodes');
     if (episodeSearch) {
-      const search = searchField('Find an episode', episodeQuery, value => { episodeQuery = value; fillEpisodes(list); });
+      const search = searchField('Find an episode', episodeQuery, value => { episodeQuery = value; episodePage = 0; fillEpisodes(list, crossShow); });
       search.classList.add('lib-episode-search');
       content.append(search);
     }
-    fillEpisodes(list);
+    fillEpisodes(list, crossShow);
     content.append(list);
   }
 
@@ -638,11 +762,12 @@ export function mount(root) {
 
   function render(focus = false) {
     if (screen === 'editor') return;
-    const task = !['library', 'settings'].includes(screen);
-    const shell = el('div', `lib-shell lib-screen-${screen}${task ? ' lib-task' : ''}${phoneEpisodes ? ' lib-phone-episodes' : ''}${!data?.feeds.length ? ' lib-no-feeds' : ''}`);
+    const task = !['library', 'subscriptions', 'settings'].includes(screen);
+    const shell = el('div', `lib-shell lib-screen-${screen}${task ? ' lib-task' : ''}${phoneEpisodes ? ' lib-phone-episodes' : ''}${!data?.feeds.length ? ' lib-no-feeds' : ''}${mobile.matches && !phoneEpisodes ? ' lib-shelf-home' : ''}`);
     shell.append(header());
     const body = el('div', 'lib-body');
-    body.append(sidebar());
+    railStatus = null;
+    if ((!mobile.matches && !task) || screen === 'subscriptions') body.append(sidebar());
     content = el('section', 'lib-content');
     content.setAttribute('aria-label', 'Library content');
     status = el('p', 'lib-message');
@@ -652,7 +777,7 @@ export function mount(root) {
       content.append(el('h1', '', 'Podcasts'), el('p', 'lib-copy', busy ? 'Loading your library...' : 'Could not load your library.'));
       if (!busy) content.append(button('Try again', () => load(), 'lib-outline'));
     } else {
-      const pages = { library, manage, rotate: confirmFeed, remove: confirmFeed, add, added, settings, storage, mp3, service };
+      const pages = { library, subscriptions: () => {}, manage, rotate: confirmFeed, remove: confirmFeed, add, added, settings, storage, mp3, service };
       (pages[screen] || library)();
     }
     body.append(content);
@@ -661,11 +786,15 @@ export function mount(root) {
     message(problem || notice, Boolean(problem));
     setBusy(busy);
     if (focus) {
-      const heading = content.querySelector('h1');
+      const heading = content.querySelector('h1') || shell.querySelector('h2');
       if (heading) { heading.tabIndex = -1; heading.focus(); }
     }
   }
 
+  mobile.addEventListener('change', () => {
+    if (!mobile.matches && screen === 'subscriptions') screen = 'library';
+    render();
+  });
   render();
   load();
 }

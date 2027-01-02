@@ -99,7 +99,7 @@ async function app(t, options = {}) {
           heading.textContent = episode.title;
           const button = document.createElement('button');
           button.textContent = 'Save draft and return';
-          button.onclick = () => { drafts.set(episode.version, { start_ms: 1000, end_ms: 2000 }); back(); };
+          button.onclick = () => { drafts.set(episode.version, ${JSON.stringify(options.draft || { start_ms: 1000, end_ms: 2000, from: 0, to: 3000, peaks: Array.from({ length: 160 }, (_, i) => (i % 17) / 16) })}); back(); };
           root.append(heading, button);
           root.dataset.editor = JSON.stringify({ feed: feed.id, episode: episode.id, version: episode.version, allowMp3 });
         }`],
@@ -111,7 +111,7 @@ async function app(t, options = {}) {
         return;
       }
       const own = ['library.js', 'library.css', 'community.js'];
-      const common = ['shared.js', 'common.css', 'logo.svg', 'dm.woff2', 'fraunces.woff2'];
+      const common = ['shared.js', 'common.css', 'logo.svg', 'dm.woff2', 'dm-600.woff2', 'dm-700.woff2'];
       const file = request.url.slice(1);
       if (!own.includes(file) && !common.includes(file)) { response.writeHead(404).end(); return; }
       const type = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.svg') ? 'image/svg+xml' : 'font/woff2';
@@ -316,13 +316,17 @@ test('storage validates the exact configured media floor before sending settings
 });
 
 test('phone: podcast list, episodes, add private feed and narrow forms', async t => {
-  const { page, state } = await app(t, { viewport: { width: 390, height: 760 } });
+  const { page, state } = await app(t, { viewport: { width: 390, height: 824 } });
   await ready(page);
   await screenshot(page, 'library-phone');
-  assert.equal(await page.locator('.lib-content').isVisible(), false);
+  assert.equal(await page.locator('.lib-content').isVisible(), true);
+  assert.equal(await page.locator('.lib-shelf-podcast').count(), 4);
+  assert.equal(await page.locator('.lib-cross-episode').count(), 8);
+  await page.getByRole('button', { name: 'View all', exact: true }).click();
+  await page.getByRole('button', { name: 'Find a podcast', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Find a podcast' }).fill('Field');
   await page.locator('.lib-feed').click();
-  assert.equal(await page.locator('.lib-sidebar').isVisible(), false);
+  assert.equal(await page.locator('.lib-sidebar').count(), 0);
   await screenshot(page, 'episodes-phone');
   await noOverflow(page);
   await page.getByRole('button', { name: 'Find an episode' }).first().click();
@@ -359,7 +363,7 @@ test('phone: podcast list, episodes, add private feed and narrow forms', async t
   await noOverflow(page);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('button', { name: 'Back to library' }).click();
-  await page.locator('.lib-feed').first().click();
+  await page.locator('.lib-shelf-podcast').first().click();
   await page.getByRole('button', { name: 'Manage feed', exact: true }).first().click();
   await noOverflow(page);
   await page.getByRole('button', { name: /^Rotate link/ }).click();
@@ -370,7 +374,7 @@ test('phone: podcast list, episodes, add private feed and narrow forms', async t
   await noOverflow(page);
   await page.getByRole('button', { name: 'Remove podcast', exact: true }).click();
   await ready(page);
-  assert.equal(await page.locator('.lib-sidebar').isVisible(), true);
+  assert.equal(await page.locator('.lib-shelf').isVisible(), true);
   assert.equal(await page.getByRole('status').innerText(), 'Podcast removed.');
   await noOverflow(page);
 });
@@ -414,7 +418,7 @@ test('loading and failed library keep phone retry usable', async t => {
   release();
   await ready(page);
   state.fail = 'library';
-  await page.locator('.lib-feed').first().click();
+  await page.locator('.lib-shelf-podcast').first().click();
   await page.locator('.lib-episode').first().click();
   await page.getByRole('button', { name: 'Save draft and return' }).click();
   await ready(page);
@@ -429,6 +433,93 @@ test('initial library error offers a usable narrow-screen retry', async t => {
   state.fail = null;
   await page.getByRole('button', { name: 'Try again' }).click();
   await ready(page);
-  assert.equal(await page.locator('.lib-feed').count(), 4);
+  assert.equal(await page.locator('.lib-shelf-podcast').count(), 4);
+  await noOverflow(page);
+});
+
+test('shelf: cross-show order, search, filters and real session draft peaks', async t => {
+  const { page, state } = await app(t, { viewport: { width: 390, height: 824 } });
+  await ready(page);
+  assert.deepEqual(await page.locator('.lib-cross-episode .lib-episode-title').allTextContents(), [
+    'A Map of Small Things', 'After the Last Train', 'Turning Green Wood', 'A Changing Coast',
+    'Under the Old Bridge', 'Wind in the Reeds', 'The North Path', 'What the Heron Saw',
+  ]);
+  assert.equal(await page.getByRole('button', { name: 'All episodes' }).isVisible(), false);
+  await page.getByRole('button', { name: 'Find an episode', exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Find an episode' }).fill('Small Hours');
+  assert.equal(await page.locator('.lib-cross-episode').count(), 1);
+  assert.match(await page.locator('.lib-cross-episode').innerText(), /After the Last Train/);
+  await page.getByRole('searchbox', { name: 'Find an episode' }).fill('');
+  await page.getByRole('button', { name: 'Find an episode', exact: true }).click();
+  await page.locator('.lib-cross-episode').first().click();
+  await page.getByRole('button', { name: 'Save draft and return' }).click();
+  await ready(page);
+  assert.equal(await page.locator('.lib-has-draft').count(), 1);
+  assert.equal(await page.locator('.lib-draft-wave path').count(), 80);
+  assert.equal(await page.locator('.lib-wave-cut').count(), 26);
+  assert.equal(await page.getByText('1 sec', { exact: true }).count(), 1);
+  assert.equal(state.calls.some(call => ['open', 'wave', 'audio', 'preview', 'join'].includes(call.name)), false);
+  await screenshot(page, 'shelf-draft-phone');
+  await noOverflow(page);
+  await page.getByRole('button', { name: 'Filter episodes', exact: true }).click();
+  await page.getByRole('button', { name: 'Drafts 1', exact: true }).click();
+  assert.equal(await page.locator('.lib-cross-episode').count(), 1);
+  await page.getByRole('button', { name: 'Edited 1', exact: true }).click();
+  assert.match(await page.locator('.lib-cross-episode').innerText(), /Under the Old Bridge/);
+  await page.getByRole('button', { name: 'All episodes', exact: true }).click();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await noOverflow(page);
+});
+
+test('shelf: text-only drafts remain useful without a waveform', async t => {
+  const { page, state } = await app(t, { viewport: { width: 390, height: 824 }, draft: { start_ms: 1000, end_ms: 58400 } });
+  await ready(page);
+  await page.locator('.lib-cross-episode').nth(2).click();
+  await page.getByRole('button', { name: 'Save draft and return' }).click();
+  await ready(page);
+  assert.match(await page.locator('.lib-cross-episode').first().innerText(), /Turning Green Wood/);
+  assert.equal(await page.getByText('Draft cut', { exact: true }).count(), 1);
+  assert.equal(await page.getByText('57.4 sec', { exact: true }).count(), 1);
+  assert.equal(await page.locator('.lib-draft-wave').count(), 0);
+  assert.equal(state.calls.some(call => ['wave', 'audio'].includes(call.name)), false);
+  await noOverflow(page);
+  await page.setViewportSize({ width: 1120, height: 824 });
+  assert.equal(await page.locator('.lib-feed-heading h1').innerText(), 'The Workshop');
+  await noOverflow(page);
+});
+
+test('large libraries bound mounted covers and paginate subscriptions and episodes', async t => {
+  const data = libraryData();
+  data.feeds = Array.from({ length: 100 }, (_, index) => ({
+    id: `feed-${index}`, title: `Podcast ${index}`, public: false, updated: null,
+    episodes: Array.from({ length: 40 }, (_, item) => ({ id: `ep-${item}`, version: `v-${index}-${item}`, title: `Episode ${index}-${item}`, date: 'Publisher date', duration: null, edited: false })),
+  }));
+  const { page, state } = await app(t, { data, viewport: { width: 390, height: 824 } });
+  await ready(page);
+  assert.equal(await page.locator('.lib-shelf-podcast').count(), 4);
+  assert.equal(await page.locator('.lib-cross-episode').count(), 24);
+  assert.equal(await page.locator('.lib-art').count(), 28);
+  assert.equal(state.calls.filter(call => call.name === 'cover').length <= 24, true);
+  await page.getByRole('button', { name: 'Next episodes', exact: true }).click();
+  assert.equal(await page.locator('.lib-cross-episode').count(), 24);
+  assert.match(await page.locator('.lib-cross-episode').first().innerText(), /Episode 24-0/);
+  await page.getByRole('button', { name: 'View all', exact: true }).click();
+  assert.equal(await page.locator('.lib-feed').count(), 24);
+  assert.equal(await page.locator('.lib-art').count(), 24);
+  await page.getByRole('button', { name: 'Next podcasts', exact: true }).click();
+  assert.match(await page.locator('.lib-feed').first().innerText(), /Podcast 24/);
+  await page.getByRole('button', { name: 'Find a podcast', exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Find a podcast' }).fill('Podcast 99');
+  assert.equal(await page.locator('.lib-feed').count(), 1);
+  await page.locator('.lib-feed').click();
+  assert.equal(await page.locator('.lib-episode').count(), 24);
+  await page.getByRole('button', { name: 'Next episodes', exact: true }).click();
+  assert.equal(await page.locator('.lib-episode').count(), 16);
+  assert.match(await page.locator('.lib-episode').first().innerText(), /Episode 99-24/);
+  await noOverflow(page);
+  await page.setViewportSize({ width: 1120, height: 824 });
+  assert.equal(await page.locator('.lib-feed').count(), 1);
+  assert.equal(await page.locator('.lib-art').count(), 2);
+  assert.equal(state.calls.some(call => ['open', 'wave', 'audio', 'preview', 'join', 'link'].includes(call.name)), false);
   await noOverflow(page);
 });

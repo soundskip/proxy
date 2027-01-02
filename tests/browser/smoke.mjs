@@ -84,7 +84,10 @@ async function smoke(name, viewport, mobile) {
     const response = await page.goto(server.url);
     assert.match(response.headers()['cache-control'] || '', /no-store/);
     assert.ok(response.headers()['content-security-policy'], 'real server must supply CSP');
-    await visible(page.getByRole('navigation', { name: 'Podcasts', exact: true }));
+    const shelf = page.getByRole('navigation', { name: 'Podcast shelf', exact: true });
+    const podcasts = page.getByRole('navigation', { name: 'Podcasts', exact: true });
+    await visible(mobile ? shelf : podcasts);
+    assert.equal(requests.filter(path => ['/api/open', '/api/wave', '/api/audio'].includes(path)).length, 0);
     assert.equal(page.url(), `${server.origin}/`, 'fragment must be removed immediately');
     const fonts = await page.evaluate(async () => {
       const faces = await Promise.all([500, 600, 700].map(weight => document.fonts.load(`${weight} 16px "DM Sans"`)));
@@ -95,7 +98,8 @@ async function smoke(name, viewport, mobile) {
     await authIsolation(context, server);
 
     const selectFeed = async title => {
-      await page.getByRole('navigation', { name: 'Podcasts', exact: true }).getByRole('button', { name: new RegExp(`^${title}`) }).click();
+      if (mobile) await page.getByRole('button', { name: 'View all', exact: true }).click();
+      await podcasts.getByRole('button', { name: new RegExp(`^${title}`) }).click();
     };
     await selectFeed('Synthetic field notes');
     await visible(page.getByRole('button', { name: /^Fixture notebook/ }));
@@ -109,11 +113,12 @@ async function smoke(name, viewport, mobile) {
     await noOverflow(page);
     await page.getByRole('button', { name: 'Start cut', exact: true }).click();
     for (const [boundary, value] of [['Start', '0:04.000'], ['End', '0:08.000']]) {
-      await page.getByRole('button', { name: new RegExp(`^${boundary} timestamp`) }).click();
-      await page.getByRole('textbox', { name: `${boundary} timestamp`, exact: true }).fill(value);
-      await page.getByRole('button', { name: 'Set', exact: true }).click();
+      const input = page.getByRole('textbox', { name: `Cut ${boundary.toLowerCase()} time`, exact: true });
+      await input.fill(value);
+      await input.press('Enter');
     }
     await page.getByRole('combobox', { name: 'Waveform zoom' }).selectOption('15000');
+    await visible(page.locator('.editor-wave[aria-busy="false"] .editor-peaks'));
     const assertUnchanged = async () => {
       const state = await fixture.readState();
       assert.equal(state.feeds[fixture.feed].episodes[0].version, fixture.version, 'draft must not publish a new version');
@@ -129,6 +134,14 @@ async function smoke(name, viewport, mobile) {
     await page.getByRole('button', { name: 'Back to episodes', exact: true }).click();
     await visible(episodeRow());
     assert.match(await episodeRow().innerText(), /Draft/);
+    if (mobile) {
+      const waveCount = requests.filter(path => path === '/api/wave').length;
+      await page.getByRole('button', { name: 'Podcasts', exact: true }).click();
+      await visible(shelf);
+      await visible(page.locator('.lib-draft-wave'));
+      assert.equal(requests.filter(path => path === '/api/wave').length, waveCount);
+      await page.getByRole('button', { name: 'Filter episodes', exact: true }).click();
+    }
     await page.getByRole('button', { name: 'Drafts 1', exact: true }).click();
     await visible(episodeRow());
     await episodeRow().click();
@@ -164,7 +177,7 @@ async function smoke(name, viewport, mobile) {
     assert.equal(restored.versions[restoredVersion].selected, restored.versions[restoredVersion].original);
     assert.equal(restored.versions[restoredVersion].digest, fixture.digest);
     await page.getByRole('button', { name: 'Done', exact: true }).click();
-    if (mobile) await page.getByRole('button', { name: 'Podcasts', exact: true }).click();
+    if (mobile) await visible(shelf);
     await visible(page.getByRole('button', { name: 'Settings', exact: true }));
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await visible(page.getByRole('heading', { name: 'Settings', exact: true }));

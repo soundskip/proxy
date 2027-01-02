@@ -533,6 +533,7 @@ test('large libraries bound mounted covers and paginate subscriptions and episod
   assert.match(await page.locator('.lib-episode').first().innerText(), /Episode 99-24/);
   await noOverflow(page);
   await page.setViewportSize({ width: 1120, height: 824 });
+  await page.locator('.lib-feed').first().waitFor({ state: 'visible' });
   assert.equal(await page.locator('.lib-feed').count(), 1);
   assert.equal(await page.locator('.lib-art').count(), 2);
   assert.equal(state.calls.some(call => ['open', 'wave', 'audio', 'preview', 'join', 'link'].includes(call.name)), false);

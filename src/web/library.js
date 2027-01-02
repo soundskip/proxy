@@ -401,7 +401,14 @@ export function mount(root) {
   function selectedHeading(managing = false) {
     const item = feed();
     const mobileNav = el('div', 'lib-episode-nav');
-    mobileNav.append(button('Podcasts', () => { phoneEpisodes = false; episodePage = 0; go('library'); }, 'lib-back', 'back'));
+    mobileNav.append(button('Podcasts', () => {
+      phoneEpisodes = false;
+      episodePage = 0;
+      filter = 'all';
+      episodeQuery = '';
+      episodeSearch = false;
+      go('library');
+    }, 'lib-back', 'back'));
     mobileNav.append(iconButton('Find an episode', 'search', () => {
       episodeSearch = !episodeSearch;
       if (!episodeSearch) episodeQuery = '';
@@ -465,6 +472,7 @@ export function mount(root) {
       const state = el('span', `lib-episode-state ${className}`);
       if (glyph && !crossShow) state.append(icon(glyph));
       state.append(el('span', '', label));
+      row.append(title, meta);
       if (crossShow) {
         row.append(artwork(item));
         if (draft) {
@@ -478,7 +486,7 @@ export function mount(root) {
           row.append(preview);
         } else if (episode.edited) meta.append(el('span', 'lib-applied-label', ' · Cut applied'));
       } else row.append(state);
-      row.append(title, meta, icon(crossShow && !draft ? 'more' : 'next'));
+      row.append(icon(crossShow && !draft ? 'more' : 'next'));
       list.append(row);
     }
     if (!episodes.length) {
@@ -499,6 +507,7 @@ export function mount(root) {
     }
     const crossShow = mobile.matches && !phoneEpisodes;
     if (crossShow) {
+      if (!filtersOpen) filter = 'all';
       const podcasts = el('section', 'lib-shelf');
       const heading = el('div', 'lib-shelf-heading');
       heading.append(el('h1', '', 'Podcasts'), button('View all', () => { feedPage = 0; go('subscriptions'); }, 'lib-view-all'));

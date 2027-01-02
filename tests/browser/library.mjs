@@ -437,6 +437,21 @@ test('initial library error offers a usable narrow-screen retry', async t => {
   await noOverflow(page);
 });
 
+test('the shelf never hides an active episode filter', async t => {
+  const { page } = await app(t, { viewport: { width: 390, height: 824 } });
+  await ready(page);
+  await page.getByRole('navigation', { name: 'Podcast shelf' }).getByRole('button').first().click();
+  await page.getByRole('button', { name: 'Edited 1', exact: true }).click();
+  assert.equal(await page.locator('.lib-episode').count(), 1);
+  await page.getByRole('button', { name: 'Podcasts', exact: true }).click();
+  assert.equal(await page.locator('.lib-cross-episode').count(), 8);
+  const filters = page.getByRole('button', { name: 'Filter episodes' });
+  await filters.click();
+  await page.getByRole('button', { name: 'Edited 1', exact: true }).click();
+  await filters.click();
+  assert.equal(await page.locator('.lib-cross-episode').count(), 8);
+});
+
 test('shelf: cross-show order, search, filters and real session draft peaks', async t => {
   const { page, state } = await app(t, { viewport: { width: 390, height: 824 } });
   await ready(page);

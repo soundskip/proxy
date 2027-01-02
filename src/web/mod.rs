@@ -33,10 +33,10 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/library.css" => ("text/css", include_bytes!("library.css")),
         "/editor.css" => ("text/css", include_bytes!("editor.css")),
         "/dm.woff2" => ("font/woff2", include_bytes!("dm.woff2")),
-        "/fraunces.woff2" => ("font/woff2", include_bytes!("fraunces.woff2")),
+        "/dm-600.woff2" => ("font/woff2", include_bytes!("dm-600.woff2")),
+        "/dm-700.woff2" => ("font/woff2", include_bytes!("dm-700.woff2")),
         "/logo.svg" => ("image/svg+xml", include_bytes!("logo.svg")),
         "/dm-LICENSE.txt" => (TEXT, include_bytes!("dm-LICENSE.txt")),
-        "/fraunces-LICENSE.txt" => (TEXT, include_bytes!("fraunces-LICENSE.txt")),
         "/LICENSE" => (TEXT, include_bytes!("../../LICENSE")),
         _ => return None,
     })

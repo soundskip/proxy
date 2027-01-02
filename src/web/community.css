@@ -29,10 +29,11 @@
 .community-link { color: var(--blue); text-decoration: underline; text-underline-offset: .3rem; }
 .community-page button, .community-invitation button { min-height: 2.75rem; }
 .community-primary {
-  background: var(--blue);
+  background: var(--paper);
   color: var(--bg);
+  font-weight: 700;
   padding: .75rem 1.875rem;
-  border-radius: .4375rem;
+  border-radius: .875rem;
   min-height: 2.75rem;
 }
 .community-results { margin-top: 1.75rem; }

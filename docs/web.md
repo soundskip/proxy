@@ -63,4 +63,4 @@ Do not run `web` under a log-capturing supervisor or expose terminal stdout thro
 
 ## Identity and font licenses
 
-The interface uses the supplied [Soundskip identity](https://github.com/soundskip/brand), with local DM Sans by the DM Sans Project Authors and Fraunces by the Fraunces Project Authors. Both fonts use the SIL Open Font License 1.1. Their complete notices ship with the embedded assets as `src/web/dm-LICENSE.txt` and `src/web/fraunces-LICENSE.txt` and are available from the same-named local asset routes. Preserve those notices when redistributing the fonts. The software remains [AGPL-3.0-only](../LICENSE); brand attribution does not grant a trademark license or rights to podcast audio.
+The interface uses the [Soundskip identity](https://github.com/soundskip/brand) and serves DM Sans locally. Keep the [SIL Open Font License 1.1 and copyright notice](../src/web/dm-LICENSE.txt) with the fonts when redistributing them. The proxy also serves the notice at `/dm-LICENSE.txt`. The software remains [AGPL-3.0-only](../LICENSE). Brand attribution does not grant a trademark license or rights to podcast audio.

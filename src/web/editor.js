@@ -404,7 +404,7 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
   const waveArea = element('div', 'editor-wave-area');
   const wave = svg('svg', { viewBox: '0 0 1024 190', preserveAspectRatio: 'none', class: 'editor-wave', role: 'group', 'aria-label': 'Original waveform' });
   const waveTitle = svg('title');
-  waveTitle.textContent = 'Click to seek. Drag to select a cut. Use the visible window slider to pan without changing your cut.';
+  waveTitle.textContent = 'Click to seek. Drag to select a cut. Scroll to pan, or tab to the waveform window slider. Seeking and panning preserve your cut.';
   const shade = svg('rect', { class: 'editor-selection', y: 0, height: 190 });
   const peaks = svg('path', { class: 'editor-peaks' });
   const selectedPeaks = svg('path', { class: 'editor-selected-peaks' });
@@ -420,7 +420,6 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     if (position === undefined) return;
     event.preventDefault();
     seekTo(position);
-    if (cursor < viewStart || cursor > viewStart + viewSize) setView(cursor - viewSize / 2);
   });
   wave.append(waveTitle, shade, peaks, selectedPeaks, waveTicks, seek, playhead, boundaryLayer);
   const axis = element('div', 'editor-axis');
@@ -700,7 +699,8 @@ export function openEditor(root, feed, episode, back, drafts, allowMp3, server) 
     timeLabel.textContent = timestamp(cursor);
     transport.value = String(cursor);
     transport.setAttribute('aria-valuetext', timestamp(cursor, 1));
-    drawPlayhead();
+    if (cursor < viewStart || cursor > viewStart + viewSize) setView(cursor - viewSize / 2);
+    else drawPlayhead();
     if (playing && cursor < duration) playOriginal();
   }
   function pointerTime(event) {

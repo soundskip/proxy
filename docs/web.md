@@ -31,7 +31,7 @@ Artwork is optional. The host fetches only direct publisher artwork on the regis
 ## Review a cut
 
 1. Open an episode. The host stages a decoded original privately on disk; the waveform and playback use that original, not community evidence.
-2. Listen and choose **Start cut**, or drag a selection on the waveform. Move the boundaries with their handles or edit their timestamps. Arrow keys on a handle adjust 100 ms; Shift adjusts one second. Enter opens timestamp editing. Zoom and the visible-window control change the view without changing the cut.
+2. Listen and choose **Start cut**, or drag a selection on the waveform. Move the boundaries with their handles or edit their timestamps. Arrow keys on a handle adjust 100 ms; Shift adjusts one second. Enter opens timestamp editing. Use the playback bar to jump to another part of the episode. Scroll over the waveform to pan, or press Tab to reach the waveform window slider. Seeking, panning and zooming leave the cut unchanged.
 3. Choose **Preview cut** and listen through the entire join. The preview joins up to three seconds before and after the selected interval. **Approve locally** stays disabled until this exact preview finishes; changing the cut requires a new preview.
 4. Approve only the cut you reviewed. Approval binds to the exact original bytes, clock, episode version, and interval. It publishes a new media URL; refresh the subscription and redownload in your app if it retained an older copy.
 

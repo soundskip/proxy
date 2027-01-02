@@ -37,6 +37,8 @@
 .editor-transport::-webkit-slider-thumb { appearance: none; width: 10px; height: 10px; margin-top: -3px; border-radius: 50%; background: var(--paper); }
 .editor-transport::-moz-range-thumb { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--paper); }
 .editor-overview { display: block; width: 100%; height: 28px; margin: 8px 0 0; accent-color: var(--slate); cursor: ew-resize; }
+.editor-overview:not(:focus-visible) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+.editor-overview:focus-visible { position: absolute; z-index: 1; top: 100%; background: var(--bg); }
 .editor-draft-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 16px; }
 .editor-draft-label { color: var(--bright); font-size: 23px; font-weight: 700; line-height: 1.3; letter-spacing: -.03em; margin: 0; }
 .editor-zoom { display: flex; align-items: center; gap: 8px; }
@@ -119,12 +121,10 @@
   .editor-boundary-label:not(.editor-boundary-offscreen) { display: none; }
   .editor-axis { padding: 0 2px; }
   .editor-axis span:nth-child(2), .editor-axis span:nth-child(4) { display: none; }
-  .editor-overview:not(:focus-visible) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
-  .editor-overview:focus-visible { position: absolute; z-index: 1; top: 100%; background: var(--bg); }
   .editor-fields { gap: 14px; margin-top: 37px; grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); }
   .editor-fields-arrow { width: 16px; }
   .editor-field input { font-size: 24px; }
-  .editor-footer { border-top: 0; margin-top: 58px; padding-top: 0; flex-wrap: wrap; gap: 18px; }
+  .editor-footer { border-top: 0; margin-top: 54px; padding-top: 0; flex-wrap: wrap; gap: 18px; }
   .editor-summary { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .editor .editor-primary { width: 100%; min-height: 55px; }
   .editor-precision { max-width: calc(100vw - 42px); padding: 8px; gap: 4px; }

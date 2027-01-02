@@ -327,6 +327,16 @@ try {
     await screenshot(page, 'editor-preview-phone');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   }, { phone: true });
+  await test('scrubbing across a long episode moves the waveform but not the draft', async ({ page }) => {
+    await page.evaluate(() => { window.drafts.set('v1', { start_ms: 4334200, end_ms: 4382600 }); window.mount(); });
+    const transport = page.getByRole('slider', { name: 'Original audio position', exact: true });
+    await transport.evaluate(node => { node.value = '6000000'; node.dispatchEvent(new Event('input')); });
+    await page.waitForFunction(() => window.drafts.get('v1').from === 5940000);
+    const draft = await page.evaluate(() => window.drafts.get('v1'));
+    assert.equal(draft.to, 6060000);
+    assert.deepEqual([draft.start_ms, draft.end_ms], [4334200, 4382600]);
+    assert.ok(await page.locator('.editor-playhead').getAttribute('d'));
+  }, { phone: true });
   await test('draft mini-waves stay bounded and never enter review API payloads', async ({ page, calls }) => {
     await page.evaluate(() => { window.drafts.set('v1', { start_ms: 4334200, end_ms: 4382600, peaks: [1], from: 0, to: 1 }); window.mount(); });
     await page.waitForFunction(() => window.drafts.get('v1').peaks?.length > 1);
